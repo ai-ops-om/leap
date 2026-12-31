@@ -31,7 +31,17 @@ jobs:
           # Only run the installer on a disposable GitHub-hosted runner.
           [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
           trap 'sudo systemctl disable --now leap.service || true' EXIT
-          sudo bash install.sh > /dev/null
+          umask 077
+          sudo bash install.sh > "$RUNNER_TEMP/install.log"
+          grep -Eq '后台访问地址：http://[^ ]+:8080/|未能识别公网 IP' "$RUNNER_TEMP/install.log"
+          grep -Fq "首次使用初始化码：$(sudo cat /var/lib/leap/setup-code)" "$RUNNER_TEMP/install.log"
+          address=$(hostname -I | awk '{print $1}')
+          [[ -n "$address" && "$address" != 127.* ]]
+          if [[ "$address" == *:* ]]; then address="[$address]"; fi
+          check_console() {
+            curl --noproxy '*' -fsS "http://$address:8080/api/status" | grep -q '"setup_required":true'
+          }
+          check_console
           systemctl is-enabled --quiet leap.service
           systemctl is-active --quiet leap.service
           systemd-analyze verify /etc/systemd/system/leap.service
@@ -41,7 +51,14 @@ jobs:
           [[ "$(ps -o uid= -p "$(systemctl show -p MainPID --value leap.service)")" -gt 0 ]]
           # Do not print credentials or the initialization code to the job log.
           before=$(sudo sha256sum /var/lib/leap/{master.key,setup-code})
+          # Simulate the previous installer and verify an in-place listener migration.
+          sudo sed -i 's/--listen :8080$/--listen 127.0.0.1:8080/' /etc/systemd/system/leap.service
+          sudo systemctl daemon-reload
+          sudo systemctl restart leap.service
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/api/status -o /dev/null
+          if check_console 2>/dev/null; then exit 1; fi
           sudo bash < install.sh > /dev/null
+          check_console
           systemctl is-enabled --quiet leap.service
           systemctl is-active --quiet leap.service
           [[ "$before" == "$(sudo sha256sum /var/lib/leap/{master.key,setup-code})" ]]

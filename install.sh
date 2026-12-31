@@ -7,6 +7,7 @@ repo=https://github.com/ai-ops-om/leap
 binary=/usr/local/bin/leap
 unit=/etc/systemd/system/leap.service
 data=/var/lib/leap
+start_cmd="ExecStart=$binary --data-dir $data --listen"
 marker='# Managed by ai-ops-om/leap install.sh'
 tmp=
 stage=
@@ -26,6 +27,9 @@ cleanup() {
     systemctl stop leap.service >/dev/null 2>&1
     if [[ $enabled == no ]]; then systemctl disable leap.service >/dev/null 2>&1; fi
     if [[ $previous == yes ]]; then
+      if [[ -f $tmp/previous.service ]]; then
+        mv -fT "$tmp/previous.service" "$unit" || echo "请检查原服务配置 $tmp/previous.service" >&2
+      fi
       mv -fT "$tmp/previous" "$binary" || echo "请检查旧程序备份 $tmp/previous" >&2
     elif [[ -e $binary && -e $unit ]]; then
       echo '服务已停止。解决问题后重新运行安装命令即可。' >&2
@@ -36,7 +40,7 @@ cleanup() {
     if [[ $active == yes ]]; then systemctl start leap.service; fi
   fi
   if [[ -n $stage ]]; then rm -f -- "$stage"; fi
-  if [[ -n $tmp && ! -f $tmp/previous ]]; then rm -rf -- "$tmp"; fi
+  if [[ -n $tmp && ! -f $tmp/previous && ! -f $tmp/previous.service ]]; then rm -rf -- "$tmp"; fi
   exit "$result"
 }
 
@@ -60,7 +64,7 @@ StateDirectory=leap
 StateDirectoryMode=0700
 WorkingDirectory=$data
 Environment=HOME=$data
-ExecStart=$binary --data-dir $data --listen 127.0.0.1:8080
+$start_cmd :8080
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s
@@ -77,6 +81,25 @@ WantedBy=multi-user.target
 UNIT
 }
 
+# Discovery only affects the displayed URL. Behind NAT, bind to local
+# interfaces and let the provider forward traffic to the server.
+public_host() {
+  local ip endpoint
+  for endpoint in https://api.ipify.org https://api64.ipify.org; do
+    ip=$(curl -q -fsS --noproxy '*' --max-time 4 --max-filesize 64 "$endpoint" 2>/dev/null) || continue
+    if [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] &&
+      awk -F. '{ for(i=1;i<=4;i++) if ($i>255) exit 1 }' <<<"$ip"; then
+      printf '%s' "$ip"
+      return 0
+    fi
+    if [[ $ip =~ ^[23][[:xdigit:]]{3}:[[:xdigit:]:]+$ && ${#ip} -le 39 ]]; then
+      printf '[%s]' "$ip"
+      return 0
+    fi
+  done
+  return 1
+}
+
 ready() {
   local attempt
   for ((attempt=0; attempt<20; ++attempt)); do
@@ -90,7 +113,7 @@ ready() {
 }
 
 main() {
-  local arch asset latest version expected actual tool code
+  local arch asset latest version expected actual tool code host
   [[ $(uname -s) == Linux ]] || fail '仅支持 Linux 服务器。'
   case "$(uname -m)" in
     x86_64|amd64) arch=amd64 ;;
@@ -112,6 +135,9 @@ main() {
       fail "$unit 已存在，未覆盖手动配置的服务。"
     fi
     [[ -f $binary && ! -L $binary ]] || fail "请先检查原程序 $binary。"
+    if ! grep -Fxq "$start_cmd 127.0.0.1:8080" "$unit" && ! grep -Fxq "$start_cmd :8080" "$unit"; then
+      fail "检测到自定义启动参数，未修改 $unit。请手动检查 --listen 参数。"
+    fi
     previous=yes
     if systemctl is-active --quiet leap.service; then active=yes; fi
     if systemctl is-enabled --quiet leap.service; then enabled=yes; fi
@@ -142,28 +168,44 @@ main() {
   chmod 0755 "$tmp/leap"
 
   if [[ $previous == yes ]]; then
-    ln "$binary" "$tmp/previous"
+    if grep -Fxq "$start_cmd 127.0.0.1:8080" "$unit"; then
+      # Migrate just the original managed listener. Preserve other unit settings.
+      awk -v cmd="$start_cmd" '$0 == cmd " 127.0.0.1:8080" { $0 = cmd " :8080" } { print }' "$unit" >"$tmp/leap.service"
+    fi
   else
     write_service
+  fi
+  if [[ -f $tmp/leap.service ]]; then
     stage=$(mktemp /etc/systemd/system/.leap.XXXXXXXX)
     install -m 0644 "$tmp/leap.service" "$stage"
   fi
+  if [[ $previous == yes ]]; then
+    if [[ -n $stage ]]; then cp -p "$unit" "$tmp/previous.service"; fi
+    ln "$binary" "$tmp/previous"
+  fi
   rollback=yes
-  if [[ $previous == no ]]; then mv -fT "$stage" "$unit"; stage=; fi
+  if [[ -n $stage ]]; then mv -fT "$stage" "$unit"; stage=; fi
   mv -fT "$tmp/leap" "$binary"
   systemctl daemon-reload
   systemctl enable leap.service
   systemctl restart leap.service
   ready || fail '启动未通过检查，请检查 80、443、8080 端口及 journalctl -u leap.service 日志。'
   rollback=no
-  rm -f -- "$tmp/previous"
+  rm -f -- "$tmp/previous" "$tmp/previous.service"
   echo "leap $version 安装完成，已启动并设置开机自启。数据目录：$data"
-  echo '在个人电脑上运行以下命令，将用户名和服务器 IP 换成实际值：'
-  echo 'ssh -N -L 18080:127.0.0.1:8080 用户名@服务器IP'
-  echo '保持 SSH 连接，在浏览器打开 http://127.0.0.1:18080/'
-  if [[ -f $data/setup-code && ! -L $data/setup-code ]]; then
-    read -r code < "$data/setup-code" || return 0
-    if [[ $code =~ ^[A-Za-z0-9_-]{32}$ ]]; then printf '首次使用初始化码：%s\n' "$code"; fi
+  if host=$(public_host); then
+    printf '后台访问地址：http://%s:8080/\n' "$host"
+  else
+    echo '未能识别公网 IP，请用云服务器控制台的公网 IP 打开 http://服务器公网IP:8080/'
   fi
+  if [[ -f $data/setup-code && ! -L $data/setup-code ]]; then
+    read -r code < "$data/setup-code" || code=
+    if [[ $code =~ ^[A-Za-z0-9_-]{32}$ ]]; then
+      printf '首次使用初始化码：%s\n' "$code"
+    fi
+  else
+    echo '已完成初始化，请使用原管理员密码登录。'
+  fi
+  echo '后台使用 HTTP。请在安全组和防火墙中仅允许你的管理 IP 访问 TCP 8080。'
 }
 main
