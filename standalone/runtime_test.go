@@ -87,6 +87,11 @@ func TestLocalGatewayRoutesAfterSyncAndRemovesDisabledHost(t *testing.T) {
 		t.Fatal("invalid access log or sensitive data")
 	}
 
+	// The access writer receives completed requests for both known and unknown hosts.
+	s.logs.monitor.sample()
+	if n := s.logs.monitor.snapshot().Requests; n != 3 {
+		t.Fatalf("gateway request count: %d", n)
+	}
 	body["enabled"] = false
 	w, _ = call(t, s, "PUT", "/api/sites/"+site["id"].(string), body, cookie, csrf)
 	if w.Code != 200 {

@@ -13,6 +13,7 @@ import {
 import PageControls from "../src/components/PageControls";
 import { api, pendingSites } from "./api";
 import "./stats.css";
+import ServiceMetrics from "./ServiceMetrics";
 
 const fmt = (n) => (n == null ? "—" : n.toLocaleString("zh-CN"));
 const share = (n, total) =>
@@ -527,7 +528,7 @@ function SiteTable({ rows, visits, hours, available }) {
   );
 }
 
-export default function SiteStats({ model, reload, children }) {
+export default function SiteStats({ model, reload }) {
   const [traffic, setTraffic] = useState(null),
     [hours, setHours] = useState(24),
     [error, setError] = useState(false);
@@ -617,7 +618,7 @@ export default function SiteStats({ model, reload, children }) {
           closable={false}
         />
       )}
-      {!rows.length && children}
+      <ServiceMetrics model={model} />
       <div className="stats-charts">
         <Trend key={hours} points={points} />
         <Distribution rows={rows} visits={visits} />
@@ -632,7 +633,6 @@ export default function SiteStats({ model, reload, children }) {
         每 30
         秒刷新，按小时汇总（含当前小时）。访问次数按入口页请求统计，失败上报记录目标探测异常，访客仍可能通过其他目标跳转。
       </p>
-      {!!rows.length && children}
     </>
   );
 }

@@ -18,7 +18,7 @@ import {
 } from "../src/ui";
 import ConfirmHost from "../src/ui/ConfirmHost";
 import MessageHost from "../src/ui/MessageHost";
-import { api, address, pendingSites, notify } from "./api";
+import { api, notify } from "./api";
 import { Settings, Accounts, Field } from "./Management";
 import Gateway from "./Gateway";
 import Logs from "./Logs";
@@ -305,80 +305,6 @@ function TopBar({ view, logout }) {
     </div>
   );
 }
-function Overview({ model, reload }) {
-  const ip = address(model.settings),
-    pending = pendingSites(model).length,
-    ready = model.sites.filter(
-      (s) => s.enabled && s.dns_status === "ready",
-    ).length;
-  const steps = [
-    [
-      "settings",
-      "确认服务器 IP",
-      !!ip,
-      ip || "填写或自动识别这台机器的公网 IP",
-    ],
-    [
-      "accounts",
-      "添加 DNS 账号",
-      model.accounts.length > 0,
-      model.accounts.length
-        ? `已添加 ${model.accounts.length} 个账号`
-        : "连接管理域名解析的服务商",
-    ],
-    [
-      "sites",
-      "创建入口站点",
-      !!model.sites.length,
-      model.sites.length
-        ? `已创建 ${model.sites.length} 个站点`
-        : "选择主域名或二级域名，填写跳转目标",
-    ],
-    [
-      "sites",
-      "同步域名解析",
-      ready > 0 && !pending,
-      pending
-        ? `${pending} 个站点等待同步或处理`
-        : ready
-          ? `服务商已确认 ${ready} 个站点的记录`
-          : "启用站点后，将域名指向这台机器",
-    ],
-  ];
-  return (
-    <section className="ao-workspace gateway-page">
-      <SiteStats model={model} reload={reload}>
-        <div className="local-heading">
-          <h2>新手引导</h2>
-          <span>点击任意一项，前往对应页面配置</span>
-        </div>
-        <UiCard className="local-check">
-          <div className="check-title">
-            <C.Icon name="network-duotone" size={24} />
-            <strong>站点接入</strong>
-            <span>
-              {steps.filter((s) => s[2]).length} / {steps.length} 已完成
-            </span>
-          </div>
-          <ol className="setup-list">
-            {steps.map(([id, title, done, description], i) => (
-              <li key={title} className={done ? "complete" : ""}>
-                <button data-go={id} onClick={() => go(id)}>
-                  <span className="step-dot">{done ? "✓" : i + 1}</span>
-                  <span>
-                    <strong>{title}</strong>
-                    <small>{description}</small>
-                  </span>
-                  <C.Icon name="chevron-right" />
-                </button>
-              </li>
-            ))}
-          </ol>
-        </UiCard>
-      </SiteStats>
-    </section>
-  );
-}
 function App() {
   const [status, setStatus] = useState(null),
     [model, setModel] = useState(null),
@@ -512,7 +438,9 @@ function App() {
                 ) : ["settings", "backup"].includes(view) ? (
                   <Settings {...props} />
                 ) : (
-                  <Overview {...props} />
+                  <section className="ao-workspace gateway-page">
+                    <SiteStats model={model} reload={reload} />
+                  </section>
                 )}
               </main>
             </div>

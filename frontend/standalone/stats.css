@@ -389,3 +389,132 @@
     flex-wrap: wrap;
   }
 }
+
+.service-panel .dk-card-body {
+  padding: 16px 22px;
+}
+.service-panel header,
+.service-panel dd {
+  display: flex;
+  align-items: center;
+}
+.service-panel header {
+  flex-wrap: wrap;
+  gap: 5px 16px;
+  color: var(--dk-muted);
+}
+.service-panel h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--dk-ink);
+  font-weight: 650;
+}
+.service-panel header span {
+  padding-left: 16px;
+  border-left: 1px solid var(--dk-border);
+  line-height: 1.25;
+}
+.service-panel header small {
+  margin-left: auto;
+  font-size: 12px;
+}
+.service-panel .service-stale {
+  color: #b34236;
+}
+.service-panel dl {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: 17px 0 12px;
+  gap: 14px 0;
+}
+.service-panel dl > div {
+  padding: 0 min(1.25vw, 20px);
+  border-left: 1px solid #e5ebf1;
+  min-width: 0;
+}
+.service-panel dl > div:first-child {
+  padding-left: 0;
+  border: 0;
+}
+.service-panel dl > div:last-child {
+  padding-right: 0;
+}
+.service-panel dt,
+.service-panel footer {
+  color: var(--dk-muted);
+}
+.service-panel dd {
+  margin: 3px 0 0;
+  gap: 8px;
+  justify-content: space-between;
+  min-height: 31px;
+}
+.service-panel dd strong {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.service-panel dd small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dk-muted);
+  margin-left: 4px;
+}
+.service-spark {
+  width: 40%;
+  max-width: 90px;
+  min-width: 0;
+  height: 29px;
+  overflow: visible;
+}
+.service-panel footer {
+  font-size: 11px;
+}
+@media (max-width: 1160px) {
+  .service-panel dl {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .service-panel dl > div:nth-child(3n + 1) {
+    border: 0;
+    padding-left: 0;
+  }
+  .service-panel dl > div:nth-child(3n) {
+    padding-right: 0;
+  }
+}
+@media (max-width: 670px) {
+  .service-panel .dk-card-body {
+    padding: 14px;
+  }
+  .service-panel header {
+    gap: 7px 10px;
+  }
+  .service-panel header span {
+    border: none;
+    padding: 0;
+  }
+  .service-panel header small {
+    margin: 0;
+  }
+  .service-panel dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .service-panel dl > div:nth-child(odd) {
+    padding: 0 12px 0 0;
+    border: none;
+  }
+  .service-panel dl > div:nth-child(even) {
+    border-left: 1px solid #e5ebf1;
+    padding: 0 0 0 12px;
+  }
+  .service-panel dd strong {
+    font-size: 17px;
+  }
+  .service-panel dd {
+    gap: 4px;
+  }
+  .service-spark {
+    width: 32%;
+  }
+}

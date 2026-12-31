@@ -96,12 +96,13 @@ func New(o Options) (*Server, string, error) {
 	}
 	server.updates = newUpdateManager(o.Version)
 	server.stats = newSiteStats(s.db)
-	server.logs = &localLogs{key: randomID(16)}
+	server.logs = &localLogs{key: randomID(16), monitor: newServiceMonitor()}
 	logDestinations.Store(server.logs.key, server.logs)
 	return server, code, nil
 }
 func (s *Server) Close() error {
 	logDestinations.Delete(s.logs.key)
+	s.logs.monitor.close()
 	s.stats.close()
 	return s.store.db.Close()
 }
@@ -406,6 +407,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.groupAPI(w, r)
 	case path == "/api/batch" && r.Method == "POST":
 		s.batchAPI(w, r)
+	case path == "/api/service-metrics" && r.Method == "GET":
+		writeJSON(w, 200, s.logs.monitor.snapshot())
 	case path == "/api/usage" && r.Method == "GET":
 		s.usageAPI(w, r)
 	case path == "/api/logs" && r.Method == "GET":

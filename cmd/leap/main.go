@@ -66,7 +66,7 @@ func main() {
 	}
 	fmt.Printf("\nleap %s 站点跳转已启动\n管理页面：http://%s\n", version, address)
 	if code != "" {
-		fmt.Printf("首次使用初始化码：%s\n打开页面确认服务器 IP 并设置管理员密码，再从总览查看接入进度。\n", code)
+		fmt.Printf("首次使用初始化码：%s\n打开页面确认服务器 IP 并设置管理员密码。\n", code)
 	}
 	if o.AdminDomain != "" {
 		fmt.Printf("HTTPS 后台：https://%s（域名解析和证书就绪后可用）\n", o.AdminDomain)

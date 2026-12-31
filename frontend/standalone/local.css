@@ -16,10 +16,6 @@ body {
   padding: 0 12px 0 30px;
 }
 .local-stats,
-.local-heading,
-.check-panel header,
-.check-title,
-.setup-list button,
 .local-prefix {
   display: flex;
   align-items: center;
@@ -33,89 +29,6 @@ body {
   display: block;
   font-size: 26px;
   margin-top: 5px;
-}
-.local-heading {
-  flex-wrap: wrap;
-  color: var(--dk-secondary-text);
-}
-.local-heading h2 {
-  font-size: 20px;
-  color: var(--dk-ink);
-  margin: 0;
-}
-.local-check {
-  width: min(100%, 720px);
-}
-.check-title {
-  padding: 4px 10px 12px;
-  font-size: 14px;
-}
-.check-title > span:last-child {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--dk-muted);
-}
-.setup-list {
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-.setup-list li {
-  position: relative;
-}
-.setup-list button {
-  font: inherit;
-  line-height: 1.6;
-  cursor: pointer;
-  color: var(--dk-ink);
-  width: 100%;
-  text-align: left;
-  padding: 12px 10px;
-  border: 0;
-  background: none;
-}
-.setup-list button:hover {
-  background: var(--dk-subtle);
-}
-.setup-list button > span:nth-child(2) {
-  flex: 1;
-}
-.setup-list button strong {
-  font-size: 14px;
-}
-.setup-list button small {
-  display: block;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  color: var(--dk-muted);
-}
-.setup-list .complete strong {
-  text-decoration: line-through;
-  color: var(--dk-muted);
-}
-.setup-list li:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  left: 21px;
-  top: calc(50% + 12px);
-  height: calc(100% - 24px);
-  background: var(--dk-border);
-  width: 2px;
-  pointer-events: none;
-}
-.step-dot {
-  display: grid;
-  place-items: center;
-  height: 24px;
-  width: 24px;
-  border-radius: 50%;
-  border: 1px solid var(--dk-border);
-  box-sizing: border-box;
-}
-.complete .step-dot {
-  background: #504db9;
-  border: 0;
-  color: white;
 }
 .local-prefix {
   margin: 10px 0;
@@ -343,8 +256,7 @@ body .button.button-flat,
   border-radius: 9px;
   background-color: var(--dk-subtle);
 }
-.console-global-account .account-avatar,
-.step-dot {
+.console-global-account .account-avatar {
   box-shadow:
     inset 0 1px 0 #ffffff45,
     0 2px 3px #1b304328,
@@ -388,10 +300,6 @@ body :is(.dk-notification, .dk-input, .dk-menu) button.button:focus-visible {
 body button.button:disabled {
   box-shadow: 0 1px 2px #34496718;
   translate: none;
-}
-.setup-list button:hover {
-  box-shadow: 0 2px 7px #2236511c;
-  border-radius: 6px;
 }
 .log-auto {
   display: inline-flex;

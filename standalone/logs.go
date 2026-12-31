@@ -53,6 +53,7 @@ func (r *logRing) recent() []logEntry {
 }
 
 type localLogs struct {
+	monitor           *serviceMonitor
 	key               string
 	service, requests logRing
 }
@@ -104,6 +105,9 @@ func (l *localLogs) Write(p []byte) (int, error) {
 	if strings.HasPrefix(event.Logger, "http.log.access") {
 		req := event.Request
 		path, _, _ := strings.Cut(req.URI, "?")
+		if l.monitor != nil && path != "/health" && path != "/livez" && path != "/readyz" {
+			l.monitor.record(event.Status, time.Duration(event.Duration*float64(time.Second)))
+		}
 		l.requests.add(logEntry{Method: short(req.Method, 16), Host: short(req.Host, 260), Path: short(path, 512), IP: short(req.IP, 64), Status: event.Status, Duration: event.Duration * 1000})
 	} else {
 		host := event.Identifier

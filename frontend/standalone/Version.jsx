@@ -15,7 +15,6 @@ const phases = {
 };
 const running = (phase) =>
   ["queued", "downloading", "restarting"].includes(phase);
-const releaseURL = "https://github.com/ai-ops-om/leap/releases/";
 
 export default function Version() {
   const [info, setInfo] = useState(null),
@@ -163,18 +162,9 @@ export default function Version() {
               </div>
               <div>
                 最新稳定版{" "}
-                {info?.latest ? (
-                  <a
-                    className="console-link"
-                    href={releaseURL + "tag/" + info.latest}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {info.latest} · 查看更新说明
-                  </a>
-                ) : (
-                  <span>{checking ? "正在检查…" : "—"}</span>
-                )}
+                <strong>
+                  {info?.latest || (checking ? "正在检查…" : "—")}
+                </strong>
               </div>
               {problem && (
                 <UiAlert type="warning" title={problem} closable={false} />
