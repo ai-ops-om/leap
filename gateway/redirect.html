@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>网站入口</title>
+<style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17212b; background: #f7f8fa; }
+    body { margin: 0; min-height: 100vh; min-height: 100svh; display: grid; place-items: center; }
+    main { width: min(18rem, calc(100% - 3rem)); padding: 3rem 0; }
+    button { width: 100%; min-height: 48px; padding: .75rem 1rem; border: 0; border-radius: 6px; background: #174fc4; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    button:hover:enabled { background: #123e9a; }
+    button:active:enabled { transform: translateY(1px); }
+    button:focus-visible { outline: 3px solid #174fc4; outline-offset: 4px; }
+    button:disabled { background: #5c6572; cursor: wait; }
+</style>
+</head>
+<body>
+<main>
+    <button id="enter" type="button" disabled>点击进入</button>
+</main>
+<script>
+(() => {
+// Retained for custom templates; the server always renders an empty list here.
+const urls = /*GATEWAY_URLS*/[];
+const options = /*GATEWAY_OPTIONS*/{};
+const button = document.getElementById('enter');
+let running = false;
+const emergencyKey = 'gateway.emergency.v1';
+const emergencyLifetime = 24 * 60 * 60 * 1000;
+// Preparing the shell does not fetch or store the candidate pool.
+const offlineReady = typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+    ? navigator.serviceWorker.register('/_gateway/sw.js', {scope: '/'})
+        .then(() => navigator.serviceWorker.ready).catch(() => null)
+    : Promise.resolve(null);
+
+function validURL(value) {
+    try {
+        const url = new URL(value);
+        return typeof value === 'string' && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password;
+    } catch (_) { return false; }
+}
+
+function emergencyURL() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(emergencyKey));
+        if (saved && validURL(saved.url) && saved.expires > Date.now() && saved.expires <= Date.now() + emergencyLifetime) return saved.url;
+        localStorage.removeItem(emergencyKey);
+    } catch (_) {}
+    return null;
+}
+
+function saveEmergency(url) {
+    try { localStorage.setItem(emergencyKey, JSON.stringify({url, expires: Date.now() + emergencyLifetime})); } catch (_) {}
+}
+
+async function entryJSON(endpoint, body) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+        let response;
+        try {
+            response = await fetch(endpoint, {
+                method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal: controller.signal
+            });
+        } catch (_) { throw Object.assign(new Error('Entry unavailable'), {recoverable: true}); }
+        if (!response.ok) throw Object.assign(new Error('Entry request rejected'), {recoverable: response.status >= 500});
+        try { return await response.json(); }
+        catch (error) {
+            // Fetch resolves at headers; a stalled/disconnected response body
+            // is also a network outage. Invalid JSON is not an offline signal.
+            if (controller.signal.aborted || error.name === 'TypeError') error.recoverable = true;
+            throw error;
+        }
+    } finally { clearTimeout(timer); }
+}
+
+// SHA-256's first word for the short ASCII puzzle input (one 512-bit block).
+// This computes work, not encryption; authenticity is checked by server HMAC.
+const shaConstants = new Uint32Array([
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+]);
+const rotate = (value, bits) => (value >>> bits) | (value << (32 - bits));
+function proofWord(input) {
+    if (input.length > 55) throw new Error('Invalid puzzle input');
+    const words = new Uint32Array(64);
+    for (let i = 0; i < input.length; i++) words[i >> 2] |= input.charCodeAt(i) << (24 - (i % 4) * 8);
+    words[input.length >> 2] |= 0x80 << (24 - (input.length % 4) * 8);
+    words[15] = input.length * 8;
+    for (let i = 16; i < 64; i++) {
+        const x = words[i - 15], y = words[i - 2];
+        words[i] = words[i - 16] + (rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3)) + words[i - 7] + (rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10));
+    }
+    let a=0x6a09e667,b=0xbb67ae85,c=0x3c6ef372,d=0xa54ff53a,e=0x510e527f,f=0x9b05688c,g=0x1f83d9ab,h=0x5be0cd19;
+    for (let i = 0; i < 64; i++) {
+        const t1 = (h + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + ((e & f) ^ (~e & g)) + shaConstants[i] + words[i]) >>> 0;
+        const t2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+        h=g; g=f; f=e; e=(d+t1)>>>0; d=c; c=b; b=a; a=(t1+t2)>>>0;
+    }
+    return (a + 0x6a09e667) >>> 0;
+}
+
+async function solve(challenge) {
+    if (!/^[a-f0-9]{32}$/.test(challenge.nonce) || !Number.isInteger(challenge.bits) || challenge.bits < 12 || challenge.bits > 20 ||
+        !Number.isFinite(challenge.expires)) throw new Error('Invalid challenge');
+    const deadline = Math.min(challenge.expires * 1000, Date.now() + 15000);
+    for (let solution = 0; solution <= 0xffffffff; solution++) {
+        if (solution % 1024 === 0) {
+            if (Date.now() >= deadline) throw new Error('Challenge expired');
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        if (proofWord(challenge.nonce + ':' + solution) >>> (32 - challenge.bits) === 0) return solution;
+    }
+    throw new Error('Challenge exhausted');
+}
+
+function retry() {
+    running = false;
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+}
+
+async function selectTarget(urls, options) {
+    const results = new Array(urls.length);
+    const active = new Map();
+    let next = 0, finished = false, budgetExpired = false, budgetTimer;
+    let finish;
+    const decision = new Promise(resolve => { finish = resolve; });
+    function decide() {
+        if (finished) return;
+        for (let i = 0; i < next; i++) {
+            if (!results[i]) return; // preserve the Redis array's priority
+            if (results[i].ok) { complete(i); return; }
+        }
+        if ((next === urls.length || budgetExpired) && active.size === 0) complete(-1);
+    }
+    function complete(index) {
+        finished = true;
+        clearTimeout(budgetTimer);
+        for (const controller of active.values()) controller.abort('selection');
+        finish(index);
+    }
+    async function worker() {
+        while (!finished && !budgetExpired && next < urls.length) {
+            // A lower-priority success is retained while earlier probes finish;
+            // no additional, less-preferred targets need to be contacted.
+            if (results.some(result => result && result.ok)) break;
+            const i = next++;
+            const controller = new AbortController();
+            active.set(i, controller);
+            const timer = setTimeout(() => controller.abort('timeout'), options.timeout || 5000);
+            let result;
+            try {
+                const response = await fetch(urls[i], {
+                    method: options.method || 'HEAD',
+                    mode: options.mode === 'http' ? 'cors' : 'no-cors',
+                    cache: 'no-store', signal: controller.signal
+                });
+                result = {ok: options.mode !== 'http' || response.ok, reason: 'http_status', status: response.status};
+            } catch (_) {
+                result = {ok: false, reason: controller.signal.aborted
+                    ? (budgetExpired ? 'budget_timeout' : 'timeout') : 'network_or_browser_policy'};
+            } finally {
+                clearTimeout(timer);
+                active.delete(i);
+            }
+            if (finished) return;
+            results[i] = result;
+            decide();
+        }
+        decide();
+    }
+    if (options.budget > 0) budgetTimer = setTimeout(() => {
+        budgetExpired = true;
+        for (const controller of active.values()) controller.abort('budget');
+        decide();
+    }, options.budget);
+    if (!urls.length) complete(-1);
+    const workers = Math.min(urls.length, Math.max(1, options.parallelism || 1));
+    for (let i = 0; i < workers; i++) worker();
+    const chosen = await decision;
+    const failures = results.flatMap((result, i) => result && !result.ok && (chosen < 0 || i < chosen)
+        ? [{url: urls[i], reason: result.reason, status: result.status}] : []);
+    return {chosen, failures};
+}
+
+async function enter() {
+    const failures = [];
+    let selected, settings = options;
+    try {
+        let cursor = '', remaining;
+        do {
+            const challenge = await entryJSON(options.entry.challenge, {cursor});
+            const solution = await solve(challenge);
+            const batch = await entryJSON(options.entry.targets, {token: challenge.token, solution});
+            if (!Array.isArray(batch.urls) || batch.urls.length > 8 || !batch.urls.every(validURL) || typeof batch.next !== 'string') throw new Error('Invalid target batch');
+            settings = batch.options || options;
+            if (remaining === undefined || batch.fallback) remaining = settings.budget || 0;
+            const started = Date.now();
+            const result = await selectTarget(batch.urls, {...settings, budget: remaining});
+            failures.push(...result.failures);
+            if (result.chosen >= 0) {
+                selected = batch.urls[result.chosen];
+                saveEmergency(selected);
+                break;
+            }
+            if (remaining > 0) {
+                remaining -= Date.now() - started;
+                if (remaining <= 0) break;
+            }
+            cursor = batch.next;
+        } while (cursor);
+    } catch (error) {
+        // A denied proof or rate limit must not silently become an offline path.
+        const cached = error.recoverable && emergencyURL();
+        if (cached) {
+            const result = await selectTarget([cached], options);
+            failures.push(...result.failures);
+            if (result.chosen >= 0) selected = cached;
+        }
+    }
+    if (failures.length) {
+        // One bounded report per click, across all released batches.
+        const report = failures.slice(0, 100);
+        fetch('/log_fail', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({domain: location.host, failed_urls: report.map(item => item.url), failures: report}),
+            keepalive: true
+        }).catch(() => {});
+    }
+    if (selected) {
+        // Give first-time offline preparation a bounded opportunity to finish.
+        let timer;
+        try { await Promise.race([offlineReady, new Promise(resolve => { timer = setTimeout(resolve, 1500); })]); }
+        finally { clearTimeout(timer); }
+        setTimeout(() => location.replace(selected), settings.redirectDelay ?? 1000);
+    }
+    return !!selected;
+}
+
+button.addEventListener('click', async event => {
+    // Reject script-dispatched clicks. This is a light interaction gate, not
+    // human verification: browser automation can still produce trusted clicks.
+    if (!event.isTrusted || running) return;
+    running = true;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+        if (!await enter()) retry();
+    } catch (_) {
+        retry();
+    }
+});
+button.disabled = false;
+})();
+</script>
+</body>
+</html>

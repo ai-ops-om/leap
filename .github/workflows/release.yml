@@ -1,0 +1,101 @@
+name: leep binaries
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build Linux binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Choose version
+        shell: bash
+        run: |
+          version="dev-${GITHUB_SHA:0:12}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            version="$GITHUB_REF_NAME"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install and check dependencies
+        run: |
+          npm --prefix frontend ci --no-audit --no-fund
+          npm --prefix frontend run typecheck
+          go mod download
+          go mod verify
+      - name: Test browser redirects and build embedded console
+        run: |
+          node scripts/test-redirect.mjs
+          ./scripts/release.sh
+      - name: Run tests and verify packaged application
+        run: |
+          go test -mod=readonly -count=1 ./...
+          go vet ./...
+          cd dist
+          sha256sum -c SHA256SUMS
+          test "$(./leap-linux-amd64 --version)" = "leep $VERSION"
+          file leap-linux-arm64 | grep -F 'ARM aarch64'
+          ./leap-linux-amd64 --data-dir "$RUNNER_TEMP/leap" --listen 127.0.0.1:18080 \
+            --http-port 18081 --https-port 18443 --http-only >"$RUNNER_TEMP/leap.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/api/status | grep -F '"setup_required":true'
+          curl -fsS http://127.0.0.1:18080/bundle/console.js -o /dev/null
+          curl -fsS http://127.0.0.1:18080/bundle/console.css -o /dev/null
+          curl -fsS http://127.0.0.1:18081/health
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: leap-linux
+          path: |
+            dist/leap-linux-amd64
+            dist/leap-linux-arm64
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: leap-linux
+          path: dist
+      - name: Verify checksums and publish
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "leep $GITHUB_REF_NAME" --generate-notes \
+            --notes "Linux x86_64 下载 leap-linux-amd64，ARM64 下载 leap-linux-arm64。下载后执行 chmod +x 赋予运行权限。安装和校验步骤见 [README](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md)。" \
+            leap-linux-amd64 leap-linux-arm64 SHA256SUMS

@@ -1,0 +1,31 @@
+{
+  "name": "leap-console",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node standalone/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write standalone src"
+  },
+  "dependencies": {
+    "@kubed/design-components": "1.37.1",
+    "@kubed/icons": "0.2.37",
+    "mobx": "6.15.0",
+    "mobx-react-lite": "3.4.3",
+    "react": "16.14.0",
+    "react-dom": "16.14.0",
+    "react-hot-toast": "2.6.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/react": "16.14.68",
+    "@types/react-dom": "16.9.25",
+    "prettier": "3.6.2",
+    "typescript": "6.0.3",
+    "vite": "8.3.8"
+  },
+  "overrides": {
+    "cookie": "0.7.2"
+  }
+}

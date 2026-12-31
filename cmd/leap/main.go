@@ -1,0 +1,91 @@
+// leap is the single-machine owner console, gateway and DNS runtime.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	_ "github.com/ai-ops-om/leap/gateway"
+	"github.com/ai-ops-om/leap/standalone"
+	"github.com/caddyserver/caddy/v2"
+	caddycmd "github.com/caddyserver/caddy/v2/cmd"
+	_ "github.com/caddyserver/caddy/v2/modules/standard"
+	_ "github.com/mholt/caddy-ratelimit"
+	_ "github.com/pberkel/caddy-storage-redis"
+	_ "github.com/pberkel/caddy-tls-issuer-rate-limit"
+	_ "github.com/pberkel/caddy-tls-permission-policy"
+)
+
+var version = "dev"
+
+func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "version") {
+		fmt.Println("leep", version)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "caddy" {
+		os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+		caddycmd.Main()
+		return
+	}
+	flags := flag.NewFlagSet("leap", flag.ExitOnError)
+	o := standalone.Options{}
+	flags.StringVar(&o.DataDir, "data-dir", "./gateway-data", "本机数据和证书目录（备份时请使用页面导出）")
+	flags.StringVar(&o.AdminListen, "listen", ":8080", "管理页面监听地址")
+	flags.StringVar(&o.AdminDomain, "admin-domain", "", "可选：管理后台域名，Caddy 自动签发 HTTPS（DNS 需已指向本机）")
+	flags.StringVar(&o.Email, "email", "", "可选：HTTPS 证书通知邮箱")
+	flags.IntVar(&o.HTTPPort, "http-port", 80, "站点 HTTP 端口")
+	flags.IntVar(&o.HTTPSPort, "https-port", 443, "站点 HTTPS 端口")
+	flags.BoolVar(&o.HTTPOnly, "http-only", false, "仅限本地预览：关闭站点 HTTPS")
+	_ = flags.Parse(os.Args[1:])
+	console, code, err := standalone.New(o)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer console.Close()
+	listener, err := net.Listen("tcp", o.AdminListen)
+	if err != nil {
+		log.Fatalf("管理端口无法启动，请确认 %s 未被占用：%v", o.AdminListen, err)
+	}
+	if err = console.StartGateway(); err != nil {
+		listener.Close()
+		log.Fatalf("Caddy 启动失败，请检查站点端口：%v", err)
+	}
+	defer caddy.Stop()
+	address := o.AdminListen
+	if host, port, err := net.SplitHostPort(address); err == nil && (host == "" || host == "0.0.0.0" || host == "::") {
+		address = "服务器IP:" + port
+	}
+	fmt.Printf("\nleep %s 站点跳转已启动\n管理页面：http://%s\n", version, address)
+	if code != "" {
+		fmt.Printf("首次使用初始化码：%s\n打开页面确认服务器 IP 并设置管理员密码，再从总览查看接入进度。\n", code)
+	}
+	if o.AdminDomain != "" {
+		fmt.Printf("HTTPS 后台：https://%s（域名解析和证书就绪后可用）\n", o.AdminDomain)
+	} else {
+		fmt.Println("首次设置建议在可信网络完成。公网使用请通过 --admin-domain 启用 HTTPS 后台。")
+	}
+	server := &http.Server{Handler: console.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	failures := make(chan error, 1)
+	go func() { failures <- server.Serve(listener) }()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case err = <-failures:
+		if err != http.ErrServerClosed {
+			log.Printf("管理页面已停止：%v", err)
+		}
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = server.Shutdown(shutdown)
+}

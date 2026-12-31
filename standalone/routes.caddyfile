@@ -1,0 +1,22 @@
+(gateway_routes) {
+	log
+	header -Via
+	@internal_health {
+		path /health /livez /readyz
+		remote_ip 127.0.0.1 ::1
+		method GET HEAD
+	}
+	route {
+		handle @internal_health {
+			gateway
+		}
+		rate_limit {
+			zone dynamic_zone {
+				key {remote_host}
+				events 20
+				window 1m
+			}
+		}
+		gateway
+	}
+}

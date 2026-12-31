@@ -1,0 +1,12 @@
+/bin/
+/dist/
+/gateway-data/
+/frontend/node_modules/
+/standalone/ui/bundle/
+*.gwb
+*.db
+*.key
+*.pem
+.env
+.env.*
+.DS_Store
