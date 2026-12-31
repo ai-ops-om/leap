@@ -618,7 +618,6 @@ export default function SiteStats({ model, reload }) {
           closable={false}
         />
       )}
-      <ServiceMetrics model={model} />
       <div className="stats-charts">
         <Trend key={hours} points={points} />
         <Distribution rows={rows} visits={visits} />
@@ -629,10 +628,7 @@ export default function SiteStats({ model, reload }) {
         hours={hours}
         available={!!traffic}
       />
-      <p className="stats-note">
-        每 30
-        秒刷新，按小时汇总（含当前小时）。访问次数按入口页请求统计，失败上报记录目标探测异常，访客仍可能通过其他目标跳转。
-      </p>
+      <ServiceMetrics model={model} />
     </>
   );
 }

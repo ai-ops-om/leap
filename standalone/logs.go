@@ -1,15 +1,18 @@
 package standalone
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/caddyserver/caddy/v2"
+	bolt "go.etcd.io/bbolt"
 )
 
 const logCapacity = 500
@@ -42,12 +45,21 @@ func (r *logRing) add(e logEntry) {
 	r.count++
 }
 func (r *logRing) recent() []logEntry {
+	return r.after(0)
+}
+
+func (r *logRing) after(id uint64) []logEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	n := min(r.count, logCapacity)
+	if id >= r.count {
+		return []logEntry{}
+	}
+	n := min(r.count-id, logCapacity)
 	out := make([]logEntry, 0, n)
 	for i := uint64(0); i < n; i++ {
-		out = append(out, r.entries[(r.count-1-i)%logCapacity])
+		if e := r.entries[(r.count-1-i)%logCapacity]; e.ID > id {
+			out = append(out, e)
+		}
 	}
 	return out
 }
@@ -56,6 +68,90 @@ type localLogs struct {
 	monitor           *serviceMonitor
 	key               string
 	service, requests logRing
+	stop              chan struct{}
+	done              chan error
+}
+
+const requestBucket = "request_logs"
+
+// Mirror the in-memory slots, overwriting the oldest row at capacity. Only
+// the filtered logEntry reaches disk, never the original Caddy event.
+func requestSlot(id uint64) []byte {
+	return binary.BigEndian.AppendUint64(nil, (id-1)%logCapacity)
+}
+
+func (l *localLogs) startHistory(db *bolt.DB) error {
+	r := &l.requests
+	err := db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(requestBucket))
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(k, raw []byte) error {
+			var e logEntry
+			if json.Unmarshal(raw, &e) == nil && e.ID != 0 && len(k) == 8 && binary.BigEndian.Uint64(k) == (e.ID-1)%logCapacity {
+				r.entries[(e.ID-1)%logCapacity] = e
+				r.count = max(r.count, e.ID)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return err
+	}
+	l.stop, l.done = make(chan struct{}), make(chan error)
+	go func(saved uint64) {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				var err error
+				saved, err = r.flush(db, saved)
+				if err != nil {
+					log.Print("请求日志写入失败，稍后重试")
+					l.service.add(logEntry{Level: "error", Logger: "logs", Message: "请求日志写入失败，请检查磁盘空间"})
+				}
+			case <-l.stop:
+				_, err := r.flush(db, saved)
+				if err != nil {
+					log.Printf("退出时请求日志未保存：%v", err)
+				}
+				l.done <- err
+				return
+			}
+		}
+	}(r.count)
+	return nil
+}
+
+// Take a snapshot under the ring lock, then let requests continue while the
+// single background writer commits the batch. A failed batch stays pending.
+func (r *logRing) flush(db *bolt.DB, saved uint64) (uint64, error) {
+	rows := r.after(saved)
+	if len(rows) == 0 {
+		return saved, nil
+	}
+	err := db.Update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists([]byte(requestBucket))
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			raw, err := json.Marshal(row)
+			if err != nil {
+				return err
+			}
+			if err = b.Put(requestSlot(row.ID), raw); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return saved, err
+	}
+	return rows[0].ID, nil
 }
 
 // Caddy opens writers from JSON. Bind each one to its owning server across

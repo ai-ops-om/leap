@@ -282,10 +282,6 @@ export default function ServiceMetrics({ model }) {
         })}
       </dl>
       <ResourceMetrics data={data} points={points} latest={latest} />
-      <footer>
-        折线显示最近 5 分钟的变化。请求速率、响应耗时和错误数按近 1
-        分钟统计。网络流量为服务器或容器的非回环网卡合计。
-      </footer>
     </UiCard>
   );
 }

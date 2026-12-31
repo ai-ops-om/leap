@@ -112,9 +112,14 @@ func New(o Options) (*Server, string, error) {
 			}
 		}
 	}
+	server.logs = &localLogs{key: randomID(16)}
+	if err = server.logs.startHistory(s.db); err != nil {
+		s.db.Close()
+		return nil, "", fmt.Errorf("读取本机请求日志失败：%w", err)
+	}
 	server.updates = newUpdateManager(o.Version)
 	server.stats = newSiteStats(s.db)
-	server.logs = &localLogs{key: randomID(16), monitor: newServiceMonitor(o.DataDir)}
+	server.logs.monitor = newServiceMonitor(o.DataDir)
 	logDestinations.Store(server.logs.key, server.logs)
 	server.startDelivery()
 	return server, code, nil
@@ -124,7 +129,11 @@ func (s *Server) Close() error {
 	logDestinations.Delete(s.logs.key)
 	s.logs.monitor.close()
 	s.stats.close()
-	return s.store.db.Close()
+	// Caddy can close and reopen its writer on a config reload. Only the
+	// owner of the database should stop the history worker.
+	close(s.logs.stop)
+	err := <-s.logs.done
+	return errors.Join(err, s.store.db.Close())
 }
 func (s *Server) StartGateway() error {
 	s.mu.Lock()
