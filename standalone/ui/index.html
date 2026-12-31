@@ -5,11 +5,101 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="site-kind" content="software" />
     <title>leap · 站点跳转</title>
-    <link rel="stylesheet" href="/bundle/console.css" />
     <link rel="icon" href="/favicon.svg?leap" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #eff4f9;
+      }
+      #leap-boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 20px;
+        color: #242e42;
+        font-family: Inter, "Helvetica Neue", Arial, sans-serif;
+      }
+      #leap-boot .boot-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 32px;
+        font-weight: 750;
+        line-height: 1;
+        letter-spacing: -0.05em;
+        animation: leap-reveal 140ms 180ms backwards;
+      }
+      #leap-boot img {
+        filter: drop-shadow(0 3px 4px #13213835);
+      }
+      #leap-boot .boot-track {
+        width: 116px;
+        height: 3px;
+        border-radius: 3px;
+        overflow: hidden;
+        background: #d7e1eb;
+        animation: leap-reveal 140ms 180ms backwards;
+      }
+      #leap-boot .boot-track::before {
+        content: "";
+        display: block;
+        width: 40%;
+        height: 100%;
+        background: #25996e;
+        border-radius: inherit;
+        animation: leap-progress 950ms ease-in-out infinite alternate;
+      }
+      #leap-boot a {
+        position: absolute;
+        top: calc(50% + 66px);
+        justify-self: center;
+        font-size: 13px;
+        color: #52627b;
+        animation: leap-wait 12s step-end;
+      }
+      @keyframes leap-reveal {
+        from {
+          opacity: 0;
+        }
+      }
+      @keyframes leap-progress {
+        to {
+          transform: translateX(150%);
+        }
+      }
+      @keyframes leap-wait {
+        from {
+          visibility: hidden;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #leap-boot .boot-brand,
+        #leap-boot .boot-track {
+          animation-duration: 0s;
+        }
+        #leap-boot .boot-track::before {
+          animation: none;
+          margin: auto;
+        }
+      }
+    </style>
+    <link rel="preload" as="style" href="/bundle/console.css" />
     <script type="module" src="/bundle/console.js"></script>
   </head>
   <body>
-    <div id="app"><div class="loading">正在打开管理页面…</div></div>
+    <div id="leap-boot" role="status" aria-label="正在加载 leap">
+      <div class="boot-brand" aria-hidden="true">
+        <img src="/favicon.svg?leap" alt="" width="44" height="44" />
+        leap
+      </div>
+      <div class="boot-track" aria-hidden="true"></div>
+      <a href="">加载时间较长，点击重试</a>
+    </div>
+    <!-- Paint the startup indicator while the application stylesheet downloads. -->
+    <link rel="stylesheet" href="/bundle/console.css" />
+    <div id="app"></div>
   </body>
 </html>

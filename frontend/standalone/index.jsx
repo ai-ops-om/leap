@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { render } from "react-dom";
 import { LocaleProvider } from "@kubed/design-components";
 import "@kubed/design-components/esm/styles/index.css";
@@ -437,6 +437,12 @@ function App() {
       UiMessage.closeAll();
       setView(location.hash.slice(1));
     };
+    document
+      .querySelector("#leap-boot a")
+      ?.addEventListener("click", (event) => {
+        event.preventDefault();
+        location.reload();
+      });
     window.addEventListener("hashchange", route);
     window.addEventListener("owner-logout", clear);
     api("status")
@@ -476,8 +482,24 @@ function App() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [view, status?.authenticated]);
-  if (error) return <UiAlert title={error} type="error" />;
-  if (!status) return <div className="auth-screen">正在连接管理后台…</div>;
+  // Keep the original HTML indicator until the first usable screen is committed.
+  useLayoutEffect(() => {
+    if (status || error) document.getElementById("leap-boot")?.remove();
+  }, [status, error]);
+  if (error)
+    return (
+      <main className="auth-screen">
+        <UiCard className="auth-card" header="无法连接管理后台">
+          <div className="auth-actions" role="alert">
+            <span>请检查网络连接或服务状态后重试。</span>
+            <UiButton type="primary" onClick={() => location.reload()}>
+              重新加载
+            </UiButton>
+          </div>
+        </UiCard>
+      </main>
+    );
+  if (!status) return null;
   if (!status.authenticated || !model)
     return <Login setup={status.setup_required} onLogin={login} />;
   const props = { model, reload, view, go };
