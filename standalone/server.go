@@ -30,14 +30,19 @@ import (
 var assets embed.FS
 
 type session struct {
-	CSRF  string
-	Until time.Time
+	device
+	CSRF    string
+	Pending *enrollment
 }
 type loginAttempt struct {
 	Count int
 	Until time.Time
 }
 type Server struct {
+	sec           securityState
+	lastAlert     uint64
+	unread        int
+	jobs          *deliveryJobs
 	gatewayApp    *gateway.App
 	activeStorage string
 	updates       *updateManager
@@ -94,13 +99,27 @@ func New(o Options) (*Server, string, error) {
 			}
 		}
 	}
+	if err = server.readSecurity(); err != nil {
+		s.db.Close()
+		return nil, "", err
+	}
+	for _, e := range server.readAudit(auditLimit) {
+		if e.Alert {
+			server.lastAlert = max(e.ID, server.lastAlert)
+			if e.ID > server.sec.ReadThrough {
+				server.unread++
+			}
+		}
+	}
 	server.updates = newUpdateManager(o.Version)
 	server.stats = newSiteStats(s.db)
 	server.logs = &localLogs{key: randomID(16), monitor: newServiceMonitor(o.DataDir)}
 	logDestinations.Store(server.logs.key, server.logs)
+	server.startDelivery()
 	return server, code, nil
 }
 func (s *Server) Close() error {
+	s.jobs.close()
 	logDestinations.Delete(s.logs.key)
 	s.logs.monitor.close()
 	s.stats.close()
@@ -147,6 +166,11 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	if a, ok := w.(*auditedResponse); ok {
+		if site, ok := v.(Site); ok && site.DNSStatus == "error" {
+			a.entry.Result = "解析失败"
+		}
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -178,6 +202,8 @@ func (s *Server) current(r *http.Request) (session, bool) {
 		delete(s.sessions, c.Value)
 		return session{}, false
 	}
+	v.LastSeen = time.Now().UTC()
+	s.sessions[c.Value] = v
 	return v, true
 }
 func (s *Server) newSession(w http.ResponseWriter, r *http.Request) session {
@@ -187,14 +213,28 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) session {
 			delete(s.sessions, token)
 		}
 	}
+	if c, err := r.Cookie("gateway_session"); err == nil {
+		delete(s.sessions, c.Value)
+	}
 	if len(s.sessions) >= 20 {
-		clear(s.sessions)
+		var oldest string
+		for key, session := range s.sessions {
+			if oldest == "" || session.LastSeen.Before(s.sessions[oldest].LastSeen) {
+				oldest = key
+			}
+		}
+		delete(s.sessions, oldest)
 	}
 	token := randomID(32)
-	v := session{randomID(24), now.Add(12 * time.Hour)}
+	v := session{CSRF: randomID(24), device: device{ID: randomID(16), IP: s.clientIP(r), Name: deviceName(r.UserAgent()), Login: now.UTC(), LastSeen: now.UTC(), Until: now.Add(12 * time.Hour).UTC()}}
 	s.sessions[token] = v
 	secure := r.TLS != nil || (s.options.AdminDomain != "" && strings.EqualFold(strings.Split(r.Host, ":")[0], s.options.AdminDomain))
 	http.SetCookie(w, &http.Cookie{Name: "gateway_session", Value: token, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 12 * 3600})
+	if r.URL.Path == "/api/login" || r.URL.Path == "/api/setup" {
+		if reason := s.rememberDevice(w, r, secure); reason != "" {
+			s.securityAlert(r, reason)
+		}
+	}
 	return v
 }
 func (s *Server) limited(r *http.Request) bool {
@@ -204,10 +244,7 @@ func (s *Server) limited(r *http.Request) bool {
 			delete(s.attempts, k)
 		}
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if host == "" {
-		host = "unknown"
-	}
+	host := s.clientIP(r)
 	v := s.attempts[host]
 	if v.Count >= 10 && now.Before(v.Until) {
 		return true
@@ -237,6 +274,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.mu.Unlock()
+	if r.Method != "GET" && r.Method != "HEAD" && (authenticated || path == "/api/login" || path == "/api/setup") {
+		aw := s.startAudit(w, r, authenticated)
+		defer s.finishAudit(aw)
+		w = aw
+	}
 	value := s.store.state
 	if path == "/api/status" && r.Method == "GET" {
 		writeJSON(w, 200, map[string]any{"setup_required": value.Password == "", "authenticated": authenticated, "csrf": current.CSRF, "http_only": s.options.HTTPOnly, "admin_domain": s.options.AdminDomain})
@@ -299,17 +341,29 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		var input struct {
 			Password string `json:"password"`
+			OTP      string `json:"otp"`
 		}
 		if decode(w, r, &input) != nil {
 			writeError(w, 400, "请输入密码")
 			return
 		}
-		if value.Password == "" || bcrypt.CompareHashAndPassword([]byte(value.Password), []byte(input.Password)) != nil {
-			writeError(w, 401, "密码不正确")
+		ip := s.clientIP(r)
+		passwordOK := value.Password != "" && bcrypt.CompareHashAndPassword([]byte(value.Password), []byte(input.Password)) == nil
+		if passwordOK && s.sec.Secret != "" && input.OTP == "" {
+			a := s.attempts[ip]
+			a.Count--
+			s.attempts[ip] = a
+			writeJSON(w, 202, map[string]bool{"requires_otp": true})
 			return
 		}
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		delete(s.attempts, host)
+		if !passwordOK || s.verifyFactor(r, input.OTP) != nil {
+			if s.attempts[ip].Count == 3 {
+				s.securityAlert(r, "连续登录失败")
+			}
+			writeError(w, 401, "密码或验证码不正确，请使用未用过的验证码")
+			return
+		}
+		delete(s.attempts, ip)
 		v := s.newSession(w, r)
 		writeJSON(w, 200, map[string]string{"csrf": v.CSRF})
 		return
@@ -323,6 +377,20 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case path == "/api/security/heartbeat" && r.Method == "GET":
+		writeJSON(w, 200, map[string]any{"unread": s.unread})
+	case path == "/api/security" && r.Method == "GET":
+		writeJSON(w, 200, map[string]any{"enabled": s.sec.Secret != "", "remaining": len(s.sec.Recovery), "devices": s.devices(current), "unread": s.unread, "last_alert": s.lastAlert, "delivery": s.deliveryInfo()})
+	case path == "/api/security/audit" && r.Method == "GET":
+		writeJSON(w, 200, map[string]any{"events": s.readAudit(auditLimit), "last_alert": s.lastAlert, "unread": s.unread})
+	case path == "/api/security/read" && r.Method == "POST":
+		s.acknowledge(w, r)
+	case path == "/api/security/revoke" && r.Method == "POST":
+		s.revoke(w, r, current)
+	case (path == "/api/security/delivery" || path == "/api/security/test" || path == "/api/security/send") && r.Method == "POST":
+		s.deliveryAPI(w, r, strings.TrimPrefix(path, "/api/security/"))
+	case strings.HasPrefix(path, "/api/security/") && r.Method == "POST":
+		s.factorAPI(w, r, strings.TrimPrefix(path, "/api/security/"), current)
 	case path == "/api/update" && r.Method == "POST":
 		var input struct {
 			Version string `json:"version"`
@@ -330,6 +398,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		if err := decode(w, r, &input); err != nil {
 			writeError(w, 400, err.Error())
 			return
+		}
+		if releaseTag.MatchString(input.Version) {
+			auditObject(w, input.Version, 0)
 		}
 		if err := s.updates.queue(input.Version); err != nil {
 			writeError(w, 409, err.Error())
@@ -352,7 +423,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			a.Secret = ""
 			accounts = append(accounts, a)
 		}
-		writeJSON(w, 200, map[string]any{"settings": value.Settings, "accounts": accounts, "sites": value.Sites, "groups": value.Groups, "http_only": s.options.HTTPOnly, "http_port": s.options.HTTPPort, "https_port": s.options.HTTPSPort})
+		writeJSON(w, 200, map[string]any{"mfa": s.sec.Secret != "", "settings": value.Settings, "accounts": accounts, "sites": value.Sites, "groups": value.Groups, "http_only": s.options.HTTPOnly, "http_port": s.options.HTTPPort, "https_port": s.options.HTTPSPort})
 	case path == "/api/discover" && r.Method == "POST":
 		s.discoverAPI(w, r)
 	case path == "/api/settings" && r.Method == "PUT":
@@ -385,10 +456,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/password" && r.Method == "PUT":
 		var input struct {
 			Old      string `json:"old"`
+			OTP      string `json:"otp"`
 			Password string `json:"password"`
 		}
-		if decode(w, r, &input) != nil || bcrypt.CompareHashAndPassword([]byte(value.Password), []byte(input.Old)) != nil {
-			writeError(w, 400, "原密码不正确")
+		if decode(w, r, &input) != nil {
+			writeError(w, 400, "请输入当前密码")
+			return
+		}
+		if !s.reauth(w, r, credentials{input.Old, input.OTP}) {
 			return
 		}
 		hash, err := hashPassword(input.Password)
@@ -515,6 +590,7 @@ func (s *Server) saveAccount(w http.ResponseWriter, r *http.Request, id string) 
 		writeError(w, 400, "账号已连接，但没有可管理的域名，请确认域名托管状态和密钥授权范围")
 		return
 	}
+	auditObject(w, a.Provider+" · "+a.Name, 0)
 	a.Sealed = s.store.seal(a.ID, a.Secret)
 	a.Secret = ""
 	next := copyState(s.store.state)

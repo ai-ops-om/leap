@@ -22,6 +22,7 @@ import { api, notify } from "./api";
 import { Settings, Accounts, Field } from "./Management";
 import Gateway from "./Gateway";
 import Logs from "./Logs";
+import { useSecurityData, OTPField } from "./Security";
 import SiteStats from "./SiteStats";
 import Version from "./Version";
 
@@ -44,7 +45,9 @@ function clearCode() {
   } catch {}
 }
 function Login({ setup, onLogin }) {
-  const [code, setCode] = useState(readCode),
+  const [otp, setOTP] = useState(""),
+    [challenge, setChallenge] = useState(false),
+    [code, setCode] = useState(readCode),
     [pass, setPass] = useState(""),
     [again, setAgain] = useState(""),
     [ipv4, set4] = useState(""),
@@ -88,13 +91,20 @@ function Login({ setup, onLogin }) {
       if (setup && pass !== again) throw Error("两次登录密码不一致");
       if (setup && !ipv4.trim() && !ipv6.trim())
         throw Error("请至少填写一个服务器公网 IP，或点击自动识别 IP");
-      await api(
+      if (challenge && !otp.trim()) throw Error("请输入动态验证码或恢复码");
+      const response = await api(
         setup ? "setup" : "login",
         "POST",
         setup
           ? { code: code.trim(), password: pass, ipv4, ipv6 }
-          : { password: pass },
+          : { password: pass, otp: otp.trim() },
       );
+      if (response.requires_otp) {
+        setChallenge(true);
+        return;
+      }
+      setPass("");
+      setOTP("");
       clearCode();
       await onLogin();
     } catch (e) {
@@ -115,11 +125,15 @@ function Login({ setup, onLogin }) {
         }
       >
         <div className="auth-heading">
-          <h1>{setup ? "首次设置" : "登录管理后台"}</h1>
+          <h1>
+            {setup ? "首次设置" : challenge ? "二步验证" : "登录管理后台"}
+          </h1>
           <p>
             {setup
               ? "确认本机公网 IP 并设置登录密码。以后可在设置中修改。"
-              : "输入管理员密码，管理本机站点。"}
+              : challenge
+                ? "请输入验证器中的 6 位验证码。手机无法使用时可输入一次性恢复码。"
+                : "输入管理员密码，管理本机站点。"}
           </p>
         </div>
         <UiForm id="auth-form" onSubmit={submit} disabled={busy}>
@@ -166,17 +180,21 @@ function Login({ setup, onLogin }) {
               </div>
             </>
           )}
-          <UiFormItem label={setup ? "设置登录密码" : "登录密码"}>
-            <UiInput
-              id="password"
-              type="password"
-              showPassword
-              autoComplete={setup ? "new-password" : "current-password"}
-              placeholder={setup ? "至少 12 个字符" : "请输入登录密码"}
-              modelValue={pass}
-              onUpdateModelValue={setPass}
-            />
-          </UiFormItem>
+          {challenge ? (
+            <OTPField value={otp} change={setOTP} id="login-otp" />
+          ) : (
+            <UiFormItem label={setup ? "设置登录密码" : "登录密码"}>
+              <UiInput
+                id="password"
+                type="password"
+                showPassword
+                autoComplete={setup ? "new-password" : "current-password"}
+                placeholder={setup ? "至少 12 个字符" : "请输入登录密码"}
+                modelValue={pass}
+                onUpdateModelValue={setPass}
+              />
+            </UiFormItem>
+          )}
           {setup && (
             <UiFormItem label="确认登录密码">
               <UiInput
@@ -196,8 +214,21 @@ function Login({ setup, onLogin }) {
             nativeType="submit"
             loading={busy}
           >
-            {setup ? "完成设置，进入总览" : "登录"}
+            {setup ? "完成设置，进入总览" : challenge ? "验证并登录" : "登录"}
           </UiButton>
+          {challenge && (
+            <UiButton
+              link
+              onClick={() => {
+                setPass("");
+                setOTP("");
+                setError("");
+                setChallenge(false);
+              }}
+            >
+              返回密码登录
+            </UiButton>
+          )}
         </UiForm>
       </UiCard>
     </main>
@@ -215,6 +246,8 @@ const go = (route) => {
   location.hash = route;
 };
 function TopBar({ view, logout }) {
+  const { data } = useSecurityData("security/heartbeat", 10000);
+  const unread = data?.unread || 0;
   return (
     <div id="kube-top-navigation">
       <C.TopNavigation>
@@ -231,19 +264,27 @@ function TopBar({ view, logout }) {
               <C.Button
                 key={id}
                 variant="icon"
-                className="console-tool-button"
+                className={
+                  "console-tool-button" +
+                  (id === "logs" && unread ? " has-alert" : "")
+                }
                 ariaLabel={label}
-                tooltip={label}
+                tooltip={
+                  id === "logs" && unread
+                    ? label + " · " + unread + " 条未读安全提醒"
+                    : label
+                }
                 nativeButtonAttributes={{
                   "aria-current":
                     id === view ||
-                    (id === "logs" && view === "requests") ||
-                    (id === "settings" && view === "backup") ||
+                    (id === "logs" && ["requests", "audit"].includes(view)) ||
+                    (id === "settings" &&
+                      ["backup", "security", "delivery"].includes(view)) ||
                     (id === "sites" && gatewayTabs.includes(view))
                       ? "page"
                       : undefined,
                 }}
-                onClick={() => go(id)}
+                onClick={() => go(id === "logs" && unread ? "audit" : id)}
               >
                 {id === "settings" ? (
                   <Gear2Duotone size={22} />
@@ -292,10 +333,11 @@ function TopBar({ view, logout }) {
                 }
                 items={[
                   { id: "settings", text: "修改密码", iconName: "wrench" },
+                  { id: "security", text: "安全与设备", iconName: "shield" },
                   { id: "logout", text: "登出", iconName: "logout" },
                 ]}
                 onItemClick={({ detail }) =>
-                  detail.id === "logout" ? logout() : go("settings")
+                  detail.id === "logout" ? logout() : go(detail.id)
                 }
               />
             </div>
@@ -433,9 +475,11 @@ function App() {
                   <Gateway {...props} />
                 ) : view === "accounts" ? (
                   <Accounts {...props} />
-                ) : ["logs", "requests"].includes(view) ? (
+                ) : ["logs", "requests", "audit"].includes(view) ? (
                   <Logs view={view} />
-                ) : ["settings", "backup"].includes(view) ? (
+                ) : ["settings", "backup", "security", "delivery"].includes(
+                    view,
+                  ) ? (
                   <Settings {...props} />
                 ) : (
                   <section className="ao-workspace gateway-page">

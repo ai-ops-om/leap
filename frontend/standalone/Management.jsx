@@ -1,4 +1,6 @@
 import React, { useState, useRef } from "react";
+import { Security, OTPField, AuthFields } from "./Security";
+import Delivery from "./Delivery";
 import ResourceLandingHeader from "../src/components/ResourceLandingHeader";
 import { C } from "../src/kube-design/controls";
 import {
@@ -153,22 +155,45 @@ export function Settings(props) {
         label="设置"
         title="服务器设置"
         description={
-          backup
-            ? "备份或恢复站点、分组、DNS 账号和证书。登录密码和服务器 IP 保持不变。"
-            : "管理本机的公网地址与管理员登录密码。"
+          props.view === "security"
+            ? "管理二步验证、登录会话和安全提醒。"
+            : props.view === "delivery"
+              ? "设置 Telegram 登录提醒和自动备份，可同时使用邮件附件。"
+              : backup
+                ? "备份或恢复站点、分组、DNS 账号和证书。登录密码和服务器 IP 保持不变。"
+                : "管理本机的公网地址与管理员登录密码。"
         }
         iconName="settings"
         tabs={[
           { id: "settings", label: "基本设置", route: "settings" },
+          { id: "security", label: "安全与设备", route: "security" },
           { id: "backup", label: "备份与恢复", route: "backup" },
+          { id: "delivery", label: "通知与自动备份", route: "delivery" },
         ]}
       />
-      {backup ? <Backup {...props} /> : <ServerSettings {...props} />}
+      {["security", "delivery", "backup"].includes(props.view) &&
+        !window.isSecureContext && (
+          <UiAlert
+            type="warning"
+            closable={false}
+            title="当前连接未加密。请通过 HTTPS 管理地址配置验证器、密钥和备份。"
+          />
+        )}
+      {props.view === "security" ? (
+        <Security {...props} />
+      ) : props.view === "delivery" ? (
+        <Delivery />
+      ) : backup ? (
+        <Backup {...props} />
+      ) : (
+        <ServerSettings {...props} />
+      )}
     </section>
   );
 }
 function ServerSettings({ model, reload }) {
-  const [ipv4, set4] = useState(model.settings.ipv4),
+  const [otp, setOTP] = useState(""),
+    [ipv4, set4] = useState(model.settings.ipv4),
     [ipv6, set6] = useState(model.settings.ipv6),
     [old, setOld] = useState(""),
     [pass, setPass] = useState(""),
@@ -191,7 +216,8 @@ function ServerSettings({ model, reload }) {
   const change = () =>
     run(async () => {
       if (pass !== again) throw Error("两次新密码不一致");
-      await api("password", "PUT", { old, password: pass });
+      await api("password", "PUT", { old, password: pass, otp });
+      setOTP("");
       setOld("");
       setPass("");
       setAgain("");
@@ -248,6 +274,7 @@ function ServerSettings({ model, reload }) {
           }}
         >
           <Field label="当前密码" value={old} change={setOld} secret />
+          {model.mfa && <OTPField value={otp} change={setOTP} />}
           <Field
             label="新密码"
             placeholder="至少 12 个字符"
@@ -268,7 +295,9 @@ function Backup({ model, reload }) {
   const [pass, setPass] = useState(""),
     [again, setAgain] = useState(""),
     [busy, run] = useTask();
-  const [backupPassword, setBackupPassword] = useState(""),
+  const [auth, setAuth] = useState({}),
+    [otp, setOTP] = useState(""),
+    [backupPassword, setBackupPassword] = useState(""),
     [current, setCurrent] = useState(""),
     [file, setFile] = useState(null),
     [restored, setRestored] = useState(false);
@@ -291,9 +320,11 @@ function Backup({ model, reload }) {
       form.set("backup", file);
       form.set("backup_password", backupPassword);
       form.set("current_password", current);
+      form.set("otp", otp);
       form.set("confirm", "replace");
       await api("restore", "POST", form);
       setCurrent("");
+      setOTP("");
       setFile(null);
       picker.current.value = "";
       setBackupPassword("");
@@ -303,7 +334,8 @@ function Backup({ model, reload }) {
   const download = () =>
     run(async () => {
       if (pass !== again) throw Error("两次备份密码不一致");
-      const blob = await api("backup", "POST", { password: pass });
+      const blob = await api("backup", "POST", { password: pass, ...auth });
+      setAuth({});
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download =
@@ -341,7 +373,13 @@ function Backup({ model, reload }) {
               change={setAgain}
             />
           </div>
-          <p>密码与文件请分开保管，丢失密码将无法恢复。</p>
+          <AuthFields value={auth} change={setAuth} mfa={model.mfa} />
+          <p>
+            密码与文件请分开保管，丢失密码将无法恢复。
+            <a href="#delivery" className="security-summary-link">
+              设置 Telegram 或邮件自动备份
+            </a>
+          </p>
           <UiButton
             id="download-backup"
             type="primary"
@@ -411,6 +449,7 @@ function Backup({ model, reload }) {
               autoComplete="current-password"
             />
           </div>
+          {model.mfa && <OTPField value={otp} change={setOTP} />}
           <UiButton
             type="primary"
             id="restore-backup"

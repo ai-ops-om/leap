@@ -196,6 +196,7 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	site.Zone = zone
+	auditObject(w, site.Domain, 0)
 	if index >= 0 && id == "" {
 		// Creating the same domain appends unique destinations without touching DNS.
 		old := next.Sites[index]
@@ -268,6 +269,7 @@ func (s *Server) groupAPI(w http.ResponseWriter, r *http.Request) {
 	next := copyState(s.store.state)
 	i := slices.IndexFunc(next.Groups, func(g Group) bool { return g.ID == in.ID })
 	if in.Action == "delete" && i >= 0 {
+		auditObject(w, "删除分组 · "+next.Groups[i].Name, 0)
 		next.Groups = slices.Delete(next.Groups, i, i+1)
 		for j := range next.Sites {
 			if next.Sites[j].GroupID == in.ID {
@@ -279,6 +281,7 @@ func (s *Server) groupAPI(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "请输入不重复的分组名称，最多 50 个字")
 			return
 		}
+		auditObject(w, "保存分组 · "+in.Name, 0)
 		if i < 0 {
 			next.Groups = append(next.Groups, Group{randomID(12), in.Name})
 		} else {
@@ -331,6 +334,7 @@ func (s *Server) batchAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	switch in.Action {
 	case "preview-delete":
+		auditObject(w, "核对删除范围", len(in.IDs))
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		defer cancel()
 		observed := map[string][]dnsBinding{}
@@ -353,6 +357,7 @@ func (s *Server) batchAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, observed)
 		return
 	case "delete":
+		auditObject(w, "删除站点", len(in.IDs))
 		if err := s.deleteSites(r.Context(), selected, in.Confirmed); err != nil {
 			writeError(w, 409, err.Error())
 			return
@@ -360,6 +365,7 @@ func (s *Server) batchAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]int{"count": len(hosts)})
 		return
 	case "move":
+		auditObject(w, "移动分组", len(in.IDs))
 	default:
 		writeError(w, 400, "不支持此操作")
 		return

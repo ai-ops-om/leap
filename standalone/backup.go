@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/crypto/scrypt"
 )
 
@@ -281,10 +280,14 @@ func (s *Server) restoreBackup(raw []byte, password string) error {
 }
 func (s *Server) backupAPI(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		credentials
 		Password string `json:"password"`
 	}
 	if err := decode(w, r, &input); err != nil {
 		writeError(w, 400, err.Error())
+		return
+	}
+	if !s.reauth(w, r, input.credentials) {
 		return
 	}
 	raw, err := s.exportBackup(input.Password)
@@ -298,10 +301,6 @@ func (s *Server) backupAPI(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 func (s *Server) restoreAPI(w http.ResponseWriter, r *http.Request) {
-	if s.limited(r) {
-		writeError(w, 429, "尝试次数过多，请十分钟后重试")
-		return
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, backupLimit+2<<20)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		writeError(w, 400, "备份文件过大或上传失败")
@@ -312,8 +311,7 @@ func (s *Server) restoreAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请确认替换当前站点、DNS 账号和证书")
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(s.store.state.Password), []byte(r.PostFormValue("current_password"))) != nil {
-		writeError(w, 403, "当前管理员密码不正确")
+	if !s.reauth(w, r, credentials{r.PostFormValue("current_password"), r.PostFormValue("otp")}) {
 		return
 	}
 	file, _, err := r.FormFile("backup")

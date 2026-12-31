@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Audit } from "./Security";
 import ResourceLandingHeader from "../src/components/ResourceLandingHeader";
 import PageControls from "../src/components/PageControls";
 import { C } from "../src/kube-design/controls";
@@ -16,6 +17,7 @@ import { api, dateLabel } from "./api";
 const tabs = [
   { id: "logs", label: "服务运行日志", route: "logs" },
   { id: "requests", label: "请求日志", route: "requests" },
+  { id: "audit", label: "管理员审计", route: "audit" },
 ];
 export default function Logs({ view }) {
   return (
@@ -26,9 +28,17 @@ export default function Logs({ view }) {
         title="日志"
         label="日志类型"
         iconName="log"
-        description="查看本次启动以来的网关运行情况和站点访问记录，每类保留最近 500 条。"
+        description={
+          view === "audit"
+            ? "查看本机最近 2,000 条操作和安全提醒，记录在重启后保留。"
+            : "查看本次启动以来的网关运行情况和站点访问记录，每类保留最近 500 条。"
+        }
       />
-      <LogTable key={view} requests={view === "requests"} />
+      {view === "audit" ? (
+        <Audit />
+      ) : (
+        <LogTable key={view} requests={view === "requests"} />
+      )}
     </section>
   );
 }
