@@ -60,6 +60,16 @@ func auditAction(r *http.Request) string {
 		return "恢复备份"
 	case "/api/password":
 		return "修改登录密码"
+	case "/api/admin-entry":
+		if r.Method == http.MethodDelete {
+			return "停用安全入口"
+		}
+		return "修改安全入口"
+	case "/api/admin-https":
+		if r.Method == http.MethodDelete {
+			return "停用后台 HTTPS"
+		}
+		return "配置后台 HTTPS"
 	case "/api/settings":
 		return "修改服务器 IP"
 	case "/api/update":

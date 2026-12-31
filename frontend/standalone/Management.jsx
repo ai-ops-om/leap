@@ -1,5 +1,6 @@
 import React, { useState, useRef } from "react";
 import { Security, OTPField, AuthFields } from "./Security";
+import AdminAccess from "./AdminAccess";
 import Delivery from "./Delivery";
 import ResourceLandingHeader from "../src/components/ResourceLandingHeader";
 import { C } from "../src/kube-design/controls";
@@ -155,17 +156,20 @@ export function Settings(props) {
         label="设置"
         title="服务器设置"
         description={
-          props.view === "security"
-            ? "管理二步验证、登录会话和安全提醒。"
-            : props.view === "delivery"
-              ? "设置 Telegram 登录提醒和自动备份，可同时使用邮件附件。"
-              : backup
-                ? "备份或恢复站点、分组、DNS 账号和证书。登录密码和服务器 IP 保持不变。"
-                : "管理本机的公网地址与管理员登录密码。"
+          props.view === "access"
+            ? "绑定后台 HTTPS 域名，设置登录时使用的安全入口。"
+            : props.view === "security"
+              ? "管理二步验证、登录会话和安全提醒。"
+              : props.view === "delivery"
+                ? "设置 Telegram 登录提醒和自动备份，可同时使用邮件附件。"
+                : backup
+                  ? "备份或恢复站点、分组、DNS 账号和证书。登录密码和服务器 IP 保持不变。"
+                  : "管理本机的公网地址与管理员登录密码。"
         }
         iconName="settings"
         tabs={[
           { id: "settings", label: "基本设置", route: "settings" },
+          { id: "access", label: "后台访问", route: "access" },
           { id: "security", label: "安全与设备", route: "security" },
           { id: "backup", label: "备份与恢复", route: "backup" },
           { id: "delivery", label: "通知与自动备份", route: "delivery" },
@@ -179,7 +183,9 @@ export function Settings(props) {
             title="当前连接未加密。请通过 HTTPS 管理地址配置验证器、密钥和备份。"
           />
         )}
-      {props.view === "security" ? (
+      {props.view === "access" ? (
+        <AdminAccess {...props} />
+      ) : props.view === "security" ? (
         <Security {...props} />
       ) : props.view === "delivery" ? (
         <Delivery />

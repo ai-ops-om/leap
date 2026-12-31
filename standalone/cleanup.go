@@ -179,7 +179,7 @@ func (s *Server) legacyCleanup(w http.ResponseWriter, r *http.Request, a Account
 		writeError(w, 400, err.Error())
 		return
 	}
-	if name == s.options.AdminDomain || slices.ContainsFunc(s.store.state.Sites, func(v Site) bool { return v.Domain == name }) {
+	if name == s.adminDomain() || slices.ContainsFunc(s.store.state.Sites, func(v Site) bool { return v.Domain == name }) {
 		writeError(w, 409, "该域名仍在使用，请先到站点管理核对")
 		return
 	}

@@ -95,8 +95,9 @@ func runtimeConfig(o Options, value state) ([]byte, error) {
 	if !o.HTTPOnly {
 		fmt.Fprintf(&config, ":%d {\n tls {\n  on_demand\n }\n import gateway_routes\n}\n", o.HTTPSPort)
 	}
-	if o.AdminDomain != "" {
-		domain, err := normalizeDomain(o.AdminDomain)
+	admin := o.adminConfig(value)
+	if admin.Domain != "" {
+		domain, err := normalizeDomain(admin.Domain)
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +106,22 @@ func runtimeConfig(o Options, value state) ([]byte, error) {
 		if o.HTTPOnly {
 			scheme, listen = "http", o.HTTPPort
 		}
-		fmt.Fprintf(&config, "%s://%s:%d {\n reverse_proxy 127.0.0.1:%s\n}\n", scheme, domain, listen, port)
+		fmt.Fprintf(&config, "%s://%s:%d {\n log_skip\n", scheme, domain, listen)
+		if admin.AllowedIPs != "" {
+			ips := strings.Fields(admin.AllowedIPs)
+			if len(ips) == 0 {
+				return nil, errors.New("后台访问 IP 无效")
+			}
+			for _, ip := range ips {
+				if net.ParseIP(ip) == nil {
+					return nil, errors.New("后台访问 IP 无效")
+				}
+			}
+			fmt.Fprintf(&config, " @allowed remote_ip %s\n route {\n  reverse_proxy @allowed 127.0.0.1:%s\n  header Referrer-Policy no-referrer\n  header Cache-Control no-store\n  redir http://127.0.0.1/ 303\n }\n", strings.Join(ips, " "), port)
+		} else {
+			fmt.Fprintf(&config, " reverse_proxy 127.0.0.1:%s\n", port)
+		}
+		config.WriteString("}\n")
 	}
 	raw, _, err := caddyconfig.GetAdapter("caddyfile").Adapt([]byte(config.String()), nil)
 	if err != nil {
@@ -138,7 +154,8 @@ func localSites(value state) map[string]gateway.LocalSite {
 // rate limits and in-flight browser sessions remain alive across site changes.
 func (s *Server) applyGateway(value state) error {
 	storage := value.certificateDir()
-	if s.gatewayApp == nil || s.activeStorage != storage {
+	admin := s.options.adminConfig(value)
+	if s.gatewayApp == nil || s.activeStorage != storage || admin != s.activeAdmin {
 		raw, err := runtimeConfig(s.options, value)
 		if err != nil {
 			return err
@@ -160,8 +177,9 @@ func (s *Server) applyGateway(value state) error {
 		m.gatewayConnections = s.gatewayApp.TCPConnections
 		m.mu.Unlock()
 		s.activeStorage = storage
+		s.activeAdmin = admin
 	}
-	return s.gatewayApp.ReplaceLocalSites(localSites(value), s.options.AdminDomain, s.observe)
+	return s.gatewayApp.ReplaceLocalSites(localSites(value), admin.Domain, s.observe)
 }
 
 // Switch Caddy storage together with the persisted state. Until the database

@@ -10,7 +10,7 @@ await build({
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
   resolve: { alias: { "@": local("../src") } },
-  base: "/bundle/",
+  base: "./",
   build: {
     outDir: local("../../standalone/ui/bundle"),
     emptyOutDir: true,

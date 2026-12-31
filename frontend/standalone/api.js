@@ -7,7 +7,7 @@ export async function api(path, method = "GET", data) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(data ?? {});
   }
-  const result = await fetch("/api/" + path, options);
+  const result = await fetch("./api/" + path, options);
   if (!result.ok) {
     const error = await result.json().catch(() => ({}));
     if (result.status === 401 && path !== "login")

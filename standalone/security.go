@@ -23,6 +23,7 @@ import (
 // Security belongs to this installation. Portable site backups never contain
 // second factors, device history, delivery credentials, or audit records.
 type securityState struct {
+	Entry       string
 	Secret      string
 	LastStep    int64
 	Recovery    []string
@@ -97,7 +98,7 @@ func (s *Server) clientIP(r *http.Request) string {
 	if err != nil {
 		return "unknown"
 	}
-	if s.options.AdminDomain != "" && peer.IsLoopback() && strings.EqualFold(strings.Split(r.Host, ":")[0], s.options.AdminDomain) {
+	if s.adminDomain() != "" && peer.IsLoopback() && strings.EqualFold(strings.Split(r.Host, ":")[0], s.adminDomain()) {
 		parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
 		if ip, e := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); e == nil {
 			return ip.Unmap().String()

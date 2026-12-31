@@ -45,6 +45,7 @@ type Server struct {
 	jobs          *deliveryJobs
 	gatewayApp    *gateway.App
 	activeStorage string
+	activeAdmin   adminHTTPS
 	updates       *updateManager
 	stats         *siteStats
 	logs          *localLogs
@@ -145,7 +146,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		static.ServeHTTP(w, r)
 	}))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return s.adminEntry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -163,7 +164,7 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		mux.ServeHTTP(w, r)
-	})
+	}))
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	if a, ok := w.(*auditedResponse); ok {
@@ -228,7 +229,7 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) session {
 	token := randomID(32)
 	v := session{CSRF: randomID(24), device: device{ID: randomID(16), IP: s.clientIP(r), Name: deviceName(r.UserAgent()), Login: now.UTC(), LastSeen: now.UTC(), Until: now.Add(12 * time.Hour).UTC()}}
 	s.sessions[token] = v
-	secure := r.TLS != nil || (s.options.AdminDomain != "" && strings.EqualFold(strings.Split(r.Host, ":")[0], s.options.AdminDomain))
+	secure := r.TLS != nil || (s.adminDomain() != "" && strings.EqualFold(strings.Split(r.Host, ":")[0], s.adminDomain()))
 	http.SetCookie(w, &http.Cookie{Name: "gateway_session", Value: token, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 12 * 3600})
 	if r.URL.Path == "/api/login" || r.URL.Path == "/api/setup" {
 		if reason := s.rememberDevice(w, r, secure); reason != "" {
@@ -281,7 +282,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	}
 	value := s.store.state
 	if path == "/api/status" && r.Method == "GET" {
-		writeJSON(w, 200, map[string]any{"setup_required": value.Password == "", "authenticated": authenticated, "csrf": current.CSRF, "http_only": s.options.HTTPOnly, "admin_domain": s.options.AdminDomain})
+		writeJSON(w, 200, map[string]any{"setup_required": value.Password == "", "authenticated": authenticated, "csrf": current.CSRF, "http_only": s.options.HTTPOnly, "admin_domain": s.adminDomain()})
 		return
 	}
 	if (path == "/api/setup" || path == "/api/setup/discover") && r.Method == "POST" {
@@ -423,9 +424,34 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			a.Secret = ""
 			accounts = append(accounts, a)
 		}
-		writeJSON(w, 200, map[string]any{"mfa": s.sec.Secret != "", "settings": value.Settings, "accounts": accounts, "sites": value.Sites, "groups": value.Groups, "http_only": s.options.HTTPOnly, "http_port": s.options.HTTPPort, "https_port": s.options.HTTPSPort})
+		writeJSON(w, 200, map[string]any{"mfa": s.sec.Secret != "", "settings": value.Settings, "admin_https": s.adminInfo(r), "accounts": accounts, "sites": value.Sites, "groups": value.Groups, "http_only": s.options.HTTPOnly, "http_port": s.options.HTTPPort, "https_port": s.options.HTTPSPort})
 	case path == "/api/discover" && r.Method == "POST":
 		s.discoverAPI(w, r)
+	case path == "/api/admin-entry" && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+		s.setEntry(w, r, current)
+	case path == "/api/admin-https" && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+		s.setAdminHTTPS(w, r)
+	case path == "/api/admin-https/check" && r.Method == http.MethodGet:
+		domain := s.adminDomain()
+		if domain == "" || s.options.HTTPOnly {
+			writeError(w, 409, "请先启用后台 HTTPS")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		// The handshake can wait for certificate issuance. Keep the console responsive.
+		s.mu.Unlock()
+		expires, err := checkAdminHTTPS(ctx, domain, s.options.HTTPSPort, value.Settings)
+		s.mu.Lock()
+		if domain != s.adminDomain() {
+			writeError(w, 409, "后台域名已变更，请刷新后重试")
+			return
+		}
+		if err != nil {
+			writeError(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"domain": domain, "expires": expires})
 	case path == "/api/settings" && r.Method == "PUT":
 		var input Settings
 		if err := decode(w, r, &input); err != nil {

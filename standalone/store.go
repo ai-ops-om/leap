@@ -50,14 +50,15 @@ type Site struct {
 	CreatedAt string `json:"created_at"`
 }
 type state struct {
-	CertificateGeneration int64     `json:"certificate_generation,omitempty"`
-	Version               int       `json:"version"`
-	Password              string    `json:"password"`
-	SetupHash             string    `json:"setup_hash,omitempty"`
-	Settings              Settings  `json:"settings"`
-	Accounts              []Account `json:"accounts"`
-	Sites                 []Site    `json:"sites"`
-	Groups                []Group   `json:"groups"`
+	AdminHTTPS            adminHTTPS `json:"admin_https,omitzero"`
+	CertificateGeneration int64      `json:"certificate_generation,omitempty"`
+	Version               int        `json:"version"`
+	Password              string     `json:"password"`
+	SetupHash             string     `json:"setup_hash,omitempty"`
+	Settings              Settings   `json:"settings"`
+	Accounts              []Account  `json:"accounts"`
+	Sites                 []Site     `json:"sites"`
+	Groups                []Group    `json:"groups"`
 }
 type localStore struct {
 	db    *bolt.DB

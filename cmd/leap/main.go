@@ -45,7 +45,16 @@ func main() {
 	flags.IntVar(&o.HTTPPort, "http-port", 80, "站点 HTTP 端口")
 	flags.IntVar(&o.HTTPSPort, "https-port", 443, "站点 HTTPS 端口")
 	flags.BoolVar(&o.HTTPOnly, "http-only", false, "仅限本地预览：关闭站点 HTTPS")
+	showEntry := flags.Bool("show-entry", false, "离线查看本机后台安全入口路径（需先停止服务）")
 	_ = flags.Parse(os.Args[1:])
+	if *showEntry {
+		path, err := standalone.ShowEntry(o.DataDir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(path)
+		return
+	}
 	console, code, err := standalone.New(o)
 	if err != nil {
 		log.Fatal(err)

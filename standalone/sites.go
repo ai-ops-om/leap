@@ -154,7 +154,7 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request, id string) {
 		writeError(w, 400, err.Error())
 		return
 	}
-	if domain == s.options.AdminDomain {
+	if domain == s.adminDomain() {
 		writeError(w, 400, "此域名是管理后台地址，请使用其他入口域名")
 		return
 	}

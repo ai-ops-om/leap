@@ -76,6 +76,7 @@ func (s *Server) exportBackup(password string) ([]byte, error) {
 	export := portable{State: copyState(s.store.state), Credentials: map[string]string{}}
 	export.State.SetupHash = ""
 	export.State.Password = ""
+	export.State.AdminHTTPS = adminHTTPS{}
 	export.State.CertificateGeneration = 0
 	for i, a := range export.State.Accounts {
 		secret, err := s.store.open(a)
@@ -231,7 +232,7 @@ func (s *Server) restoreBackup(raw []byte, password string) error {
 		if err := site.normalize(); err != nil {
 			return err
 		}
-		if domain == s.options.AdminDomain {
+		if domain == s.adminDomain() {
 			return errors.New("备份站点与当前后台域名冲突")
 		}
 		if _, e = hostedZone([]Zone{site.Zone}, site.Zone.ID, domain); e != nil {
@@ -245,6 +246,7 @@ func (s *Server) restoreBackup(raw []byte, password string) error {
 		return err
 	}
 	data.State.Password = s.store.state.Password
+	data.State.AdminHTTPS = s.store.state.AdminHTTPS
 	data.State.CertificateGeneration = time.Now().UnixNano()
 	data.State.SetupHash = ""
 	data.State.Settings = s.store.state.Settings // Keep the destination address, never the backup source.
