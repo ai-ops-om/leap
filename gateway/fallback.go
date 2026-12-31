@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/redis/go-redis/v9"
 	"net/url"
 	"strings"
 )
@@ -27,15 +26,19 @@ func (a *App) fallbackTargets(ctx context.Context, host string) ([]string, strin
 	cacheKey := "fallback\x00" + site
 	raw := ""
 	if a.Local {
-		raw, err = a.localValue(ctx, site, true)
-		if err != nil && !errors.Is(err, redis.Nil) {
-			return nil, "", err
+		v := a.route(ctx, site)
+		if v == nil {
+			return nil, "", errMissing
 		}
+		if site == host {
+			return v.fallbackTargets, v.fallback, nil
+		}
+		raw = v.fallback
 	} else if cached, ok := a.cache.get(cacheKey); ok {
 		raw = cached.raw
 	} else {
-		value, err := a.client.HGet(ctx, a.DomainMap+"_fallbacks", site).Result()
-		if err != nil && !errors.Is(err, redis.Nil) {
+		value, err := a.client.GetMapping(ctx, a.DomainMap+"_fallbacks", site)
+		if err != nil && !errors.Is(err, errMissing) {
 			return nil, "", err
 		}
 		raw = value
@@ -43,6 +46,10 @@ func (a *App) fallbackTargets(ctx context.Context, host string) ([]string, strin
 			a.cache.put(mapping{host: cacheKey, raw: raw, exists: err == nil, hasValue: true}, a.cache.epoch())
 		}
 	}
+	return parseFallback(raw, host, site)
+}
+
+func parseFallback(raw, host, site string) ([]string, string, error) {
 	if raw == "" {
 		return nil, "", nil
 	}

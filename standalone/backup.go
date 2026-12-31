@@ -36,6 +36,7 @@ func backupKey(password string, salt []byte) ([]byte, error) {
 	}
 	return scrypt.Key([]byte(password), salt, 32768, 8, 1, 32)
 }
+
 func encryptBackup(raw []byte, password string) ([]byte, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
@@ -54,6 +55,7 @@ func encryptBackup(raw []byte, password string) ([]byte, error) {
 	out := append(append(append([]byte{}, backupMagic...), salt...), nonce...)
 	return aead.Seal(out, nonce, raw, backupMagic), nil
 }
+
 func decryptBackup(raw []byte, password string) ([]byte, error) {
 	if len(raw) > backupLimit || len(raw) < len(backupMagic)+16+12+16 || !bytes.HasPrefix(raw, backupMagic) {
 		return nil, errors.New("这不是有效的单机版备份文件")
@@ -72,8 +74,18 @@ func decryptBackup(raw []byte, password string) ([]byte, error) {
 	}
 	return plain, nil
 }
+
 func (s *Server) exportBackup(password string) ([]byte, error) {
-	export := portable{State: copyState(s.store.state), Credentials: map[string]string{}}
+	return s.packBackup(password, copyState(s.store.state))
+}
+
+// Pack a private snapshot outside the session lock. The caller holds the
+// configuration lock so a concurrent restore cannot retire this certificate tree.
+func (s *Server) packBackup(password string, snapshot state) ([]byte, error) {
+	export := portable{State: snapshot, Credentials: map[string]string{}}
+	for i := range export.State.Sites {
+		export.State.Sites[i].RetryAt, export.State.Sites[i].RetryCount = 0, 0
+	}
 	export.State.SetupHash = ""
 	export.State.Password = ""
 	export.State.AdminHTTPS = adminHTTPS{}
@@ -100,7 +112,7 @@ func (s *Server) exportBackup(password string) ([]byte, error) {
 		return nil, err
 	}
 	total := len(raw)
-	root := filepath.Join(s.store.dir, s.store.state.certificateDir())
+	root := filepath.Join(s.store.dir, snapshot.certificateDir())
 	err = filepath.WalkDir(root, func(name string, d fs.DirEntry, e error) error {
 		if os.IsNotExist(e) {
 			return nil
@@ -154,6 +166,7 @@ func (s *Server) exportBackup(password string) ([]byte, error) {
 	}
 	return encryptBackup(buffer.Bytes(), password)
 }
+
 func (s *Server) restoreBackup(raw []byte, password string) error {
 	if s.store.state.Password == "" {
 		return errors.New("请先完成首次设置并登录")
@@ -228,6 +241,7 @@ func (s *Server) restoreBackup(raw []byte, password string) error {
 		}
 		domains[domain] = true
 		site.Domain = domain
+		site.RetryAt, site.RetryCount = 0, 0
 		site.Managed = nil // Never delete DNS from the old machine before an explicit resync.
 		if err := site.normalize(); err != nil {
 			return err
@@ -280,6 +294,7 @@ func (s *Server) restoreBackup(raw []byte, password string) error {
 	}
 	return nil
 }
+
 func (s *Server) backupAPI(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		credentials
@@ -292,7 +307,8 @@ func (s *Server) backupAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.reauth(w, r, input.credentials) {
 		return
 	}
-	raw, err := s.exportBackup(input.Password)
+	snapshot := copyState(s.store.state)
+	raw, err := outside(s, func() ([]byte, error) { return s.packBackup(input.Password, snapshot) })
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -300,15 +316,22 @@ func (s *Server) backupAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"gateway-backup-%s.gwb\"", time.Now().Format("20060102-150405")))
 	w.WriteHeader(200)
+	s.mu.Unlock()
+	defer s.mu.Lock()
 	_, _ = w.Write(raw)
 }
+
 func (s *Server) restoreAPI(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, backupLimit+2<<20)
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
+	if _, err := outside(s, func() (struct{}, error) { return struct{}{}, r.ParseMultipartForm(1 << 20) }); err != nil {
 		writeError(w, 400, "备份文件过大或上传失败")
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
+	if _, ok := s.current(r); !ok {
+		writeError(w, 401, "请重新登录")
+		return
+	}
 	if r.PostFormValue("confirm") != "replace" {
 		writeError(w, 400, "请确认替换当前站点、DNS 账号和证书")
 		return

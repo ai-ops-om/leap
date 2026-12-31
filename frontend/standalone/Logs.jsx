@@ -51,15 +51,26 @@ function LogTable({ requests }) {
     [page, setPage] = useState(1),
     [size, setSize] = useState(20),
     [error, setError] = useState("");
-  const sequence = useRef(0);
+  const sequence = useRef(0),
+    cursor = useRef("");
   async function load() {
     const id = ++sequence.current;
     try {
       const data = await api(
-        "logs?kind=" + (requests ? "requests" : "service"),
+        "logs?kind=" + (requests ? "requests" : "service") + cursor.current,
       );
       if (id !== sequence.current) return;
-      setEntries(data.entries);
+      const fresh = data.entries;
+      if (data.reset || fresh.length) {
+        cursor.current =
+          "&stream=" +
+          encodeURIComponent(data.stream) +
+          "&after=" +
+          (fresh[0]?.id || 0);
+        setEntries((old) =>
+          data.reset ? fresh : [...fresh, ...old].slice(0, data.limit),
+        );
+      }
       setError("");
     } catch (e) {
       if (id === sequence.current) setError(e.message);

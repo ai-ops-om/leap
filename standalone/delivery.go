@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -29,17 +30,26 @@ type deliveryOptions struct {
 	To       string `json:"to"`
 	At       string `json:"at"`
 }
+
 type deliveryResult struct {
 	At      time.Time `json:"at"`
 	Message string    `json:"message"`
 	Success bool      `json:"success"`
 }
+
+type deliveryAttempt struct {
+	Count int
+	Next  time.Time
+}
+
 type deliveryConfig struct {
+	Pending                                map[string]deliveryAttempt
 	Options                                deliveryOptions
 	BotToken, SMTPPassword, BackupPassword string
 	LastDay                                string
 	Results                                map[string]deliveryResult
 }
+
 type deliveryInput struct {
 	credentials
 	Options        deliveryOptions `json:"options"`
@@ -61,10 +71,12 @@ func (s *Server) deliveryInfo() map[string]any {
 	}
 	return map[string]any{"options": o, "has_bot": d.BotToken != "", "has_smtp": d.SMTPPassword != "", "has_password": d.BackupPassword != "", "results": d.Results, "running": s.jobs.running}
 }
+
 func validEmail(v string) bool {
 	a, e := mail.ParseAddress(v)
 	return e == nil && a.Address == v && len(v) <= 254 && !strings.ContainsAny(v, "\r\n")
 }
+
 func (c deliveryConfig) edited(in deliveryInput, now time.Time) (deliveryConfig, error) {
 	o := in.Options
 	o.Host = strings.ToLower(strings.TrimSpace(o.Host))
@@ -129,7 +141,8 @@ func (c deliveryConfig) edited(in deliveryInput, now time.Time) (deliveryConfig,
 			c.LastDay = local.Format("2006-01-02")
 		}
 	}
-	if c.Options != o || in.BotToken != "" || in.SMTPPassword != "" {
+	if c.Options != o || in.BotToken != "" || in.SMTPPassword != "" || in.BackupPassword != "" {
+		c.Pending = nil
 		c.Results = nil
 	}
 	c.Options = o
@@ -171,12 +184,13 @@ func (s *Server) startDelivery() {
 				text := fmt.Sprintf("leap 安全提醒\n%s\n来源 %s · %s\n%s (UTC+8)", alert.Action, alert.IP, alert.Device, time.Now().In(backupZone).Format("2006-01-02 15:04:05"))
 				err := j.telegram(ctx, d.BotToken, d.Options.AlertID, text, nil)
 				s.mu.Lock()
-				s.recordDelivery("alerts", "登录提醒", err)
+				s.recordDelivery("alerts", "登录提醒", err, false)
 				s.mu.Unlock()
 			}
 		}
 	}()
 }
+
 func (j *deliveryJobs) close() { j.cancel(); j.wg.Wait() }
 func (s *Server) enqueueAlert(e auditEntry) {
 	if !s.sec.Delivery.Options.Alerts {
@@ -188,12 +202,23 @@ func (s *Server) enqueueAlert(e auditEntry) {
 		s.audit(auditEntry{Actor: "系统", Action: "提醒队列已满", Result: "失败"})
 	}
 }
-func (s *Server) recordDelivery(channel, label string, err error) {
+
+func (s *Server) recordDelivery(channel, label string, err error, scheduled bool) {
 	next := s.sec
 	ok := err == nil
 	msg := "发送成功"
 	if !ok {
 		msg = "发送失败，请检查配置、网络和文件大小"
+	}
+	next.Delivery.Results = maps.Clone(next.Delivery.Results)
+	if scheduled {
+		next.Delivery.Pending = maps.Clone(next.Delivery.Pending)
+		attempt := next.Delivery.Pending[channel]
+		if ok || attempt.Count >= 4 {
+			delete(next.Delivery.Pending, channel)
+		} else {
+			msg += "，将自动重试"
+		}
 	}
 	if next.Delivery.Results == nil {
 		next.Delivery.Results = map[string]deliveryResult{}
@@ -204,26 +229,58 @@ func (s *Server) recordDelivery(channel, label string, err error) {
 	}
 	s.audit(auditEntry{Actor: "系统", Action: label, Object: map[string]string{"alerts": "Telegram 提醒", "telegram": "Telegram 备份", "email": "邮件"}[channel], Result: msg})
 }
+
 func (s *Server) schedule(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	local := now.In(backupZone)
 	day := local.Format("2006-01-02")
 	d := s.sec.Delivery
-	if s.store.state.Password == "" || !d.enabled() || s.jobs.running || d.LastDay >= day || local.Format("15:04") < d.Options.At {
+	if s.store.state.Password == "" || !d.enabled() || s.jobs.running {
 		return
 	}
 	next := s.sec
-	next.Delivery.LastDay = day
-	if s.saveSecurity(next) != nil {
+	pending := maps.Clone(d.Pending)
+	if day > d.LastDay && local.Format("15:04") >= d.Options.At {
+		next.Delivery.LastDay = day
+		pending = map[string]deliveryAttempt{}
+		if d.Options.Telegram {
+			pending["telegram"] = deliveryAttempt{}
+		}
+		if d.Options.Email {
+			pending["email"] = deliveryAttempt{}
+		}
+	}
+	// Reserve each due channel before sending. A crash between dispatch and
+	// acknowledgement leaves a bounded retry, not a permanent missed day.
+	due := map[string]bool{}
+	delays := [...]time.Duration{5 * time.Minute, 15 * time.Minute, time.Hour}
+	for channel, a := range pending {
+		if now.Before(a.Next) {
+			continue
+		}
+		if a.Count >= 4 {
+			delete(pending, channel)
+			continue
+		}
+		a.Next = now.Add(delays[min(a.Count, len(delays)-1)])
+		a.Count++
+		pending[channel] = a
+		due[channel] = true
+	}
+	if len(due) == 0 && len(pending) == len(d.Pending) {
 		return
 	}
-	s.runDelivery("", "定时备份")
+	next.Delivery.Pending = pending
+	if s.saveSecurity(next) != nil || len(due) == 0 {
+		return
+	}
+	s.runDelivery("", "定时备份", due)
 }
 
 // Called with s.mu held. Export a consistent snapshot, but never hold the
 // admin lock while waiting for Telegram or SMTP.
-func (s *Server) runDelivery(test, label string) {
+func (s *Server) runDelivery(test, label string, due map[string]bool) {
 	d := s.sec.Delivery
 	j := s.jobs
 	j.running = true
@@ -235,13 +292,16 @@ func (s *Server) runDelivery(test, label string) {
 		var err error
 		msg := "leap 测试消息，接收渠道已连接。"
 		if test == "" {
+			s.configMu.RLock()
 			s.mu.Lock()
-			data, err = s.exportBackup(d.BackupPassword)
+			snapshot := copyState(s.store.state)
 			s.mu.Unlock()
+			data, err = s.packBackup(d.BackupPassword, snapshot)
+			s.configMu.RUnlock()
 			msg = "leap 加密备份 · " + time.Now().In(backupZone).Format("2006-01-02 15:04") + " (UTC+8)"
 		}
 		for _, channel := range []string{"alerts", "telegram", "email"} {
-			if test != "" && test != channel {
+			if (due != nil && !due[channel]) || (test != "" && test != channel) {
 				continue
 			}
 			if test == "" && (channel == "alerts" || channel == "telegram" && !d.Options.Telegram || channel == "email" && !d.Options.Email) {
@@ -260,11 +320,12 @@ func (s *Server) runDelivery(test, label string) {
 				}
 			}
 			s.mu.Lock()
-			s.recordDelivery(channel, label, deliveryErr)
+			s.recordDelivery(channel, label, deliveryErr, due != nil)
 			s.mu.Unlock()
 		}
 	}()
 }
+
 func (s *Server) deliveryAPI(w http.ResponseWriter, r *http.Request, action string) {
 	var in deliveryInput
 	if decode(w, r, &in) != nil {
@@ -299,7 +360,7 @@ func (s *Server) deliveryAPI(w http.ResponseWriter, r *http.Request, action stri
 			writeError(w, 400, "请先保存对应渠道")
 			return
 		}
-		s.runDelivery(in.Channel, "测试消息")
+		s.runDelivery(in.Channel, "测试消息", nil)
 	} else {
 		if !d.enabled() {
 			writeError(w, 400, "请先启用 Telegram 或邮件备份")
@@ -308,7 +369,7 @@ func (s *Server) deliveryAPI(w http.ResponseWriter, r *http.Request, action stri
 		if !s.reauth(w, r, in.credentials) {
 			return
 		}
-		s.runDelivery("", "立即备份")
+		s.runDelivery("", "立即备份", nil)
 	}
 	writeJSON(w, 202, map[string]bool{"queued": true})
 }

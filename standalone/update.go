@@ -45,6 +45,7 @@ type updateInfo struct {
 }
 
 type updateManager struct {
+	checking                         sync.Mutex
 	mu                               sync.Mutex
 	current, latest, dir, statusFile string
 	checked                          time.Time
@@ -65,9 +66,12 @@ func newUpdateManager(version string) *updateManager {
 
 // Never follow arbitrary redirects or use a download URL supplied by the browser.
 func (u *updateManager) check(ctx context.Context, force bool) string {
+	u.checking.Lock()
+	defer u.checking.Unlock()
 	u.mu.Lock()
-	defer u.mu.Unlock()
-	if !force && u.latest != "" && time.Since(u.checked) < 6*time.Hour {
+	cached := !force && u.latest != "" && time.Since(u.checked) < 6*time.Hour
+	u.mu.Unlock()
+	if cached {
 		return ""
 	}
 	client := http.Client{Transport: u.transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -88,6 +92,8 @@ func (u *updateManager) check(ctx context.Context, force bool) string {
 	if !ok || !releaseTag.MatchString(tag) {
 		return "GitHub 返回的版本格式无效。"
 	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	u.latest = tag
 	u.checked = time.Now()
 	return ""
@@ -117,7 +123,7 @@ func (u *updateManager) info() updateInfo {
 
 // Only an empty request file may cross the service boundary. The separate
 // systemd worker checks the official release again and owns the binary.
-func (u *updateManager) queue(tag string) error {
+func (u *updateManager) queue(tag string, snapshot func() error) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.dir == "" {
@@ -129,6 +135,9 @@ func (u *updateManager) queue(tag string) error {
 	pending, err := filepath.Glob(filepath.Join(u.dir, "update-v*"))
 	if err != nil || len(pending) != 0 {
 		return errors.New("已有更新任务正在执行")
+	}
+	if err := snapshot(); err != nil {
+		return errors.New("无法保存升级前数据库快照，请检查数据目录与可用空间")
 	}
 	f, err := os.OpenFile(filepath.Join(u.dir, "update-"+tag), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {

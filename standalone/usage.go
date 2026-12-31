@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -21,14 +23,17 @@ type failure struct {
 	IP   string    `json:"ip"`
 	URLs []string  `json:"urls"`
 }
+
 type hour struct {
 	Start           int64
 	Visits, Reports int64
 }
+
 type history struct {
 	Hours  [24]hour
 	Recent []failure
 }
+
 type usage struct {
 	Visits  int64     `json:"visits"`
 	Reports int64     `json:"reports"`
@@ -42,6 +47,7 @@ type siteStats struct {
 	dirty      map[string]bool
 	db         *bolt.DB
 	stop, done chan struct{}
+	swept      int64
 }
 
 func newSiteStats(db *bolt.DB) *siteStats {
@@ -61,12 +67,15 @@ func newSiteStats(db *bolt.DB) *siteStats {
 					}
 				}
 			}
+			if st.entries[string(key)] == nil {
+				st.dirty[string(key)] = true
+			}
 			return nil
 		})
 	})
 	go func() {
 		defer close(st.done)
-		timer := time.NewTicker(5 * time.Second)
+		timer := time.NewTicker(2 * time.Second)
 		defer timer.Stop()
 		for {
 			select {
@@ -80,15 +89,46 @@ func newSiteStats(db *bolt.DB) *siteStats {
 	}()
 	return st
 }
+
 func (st *siteStats) close() { close(st.stop); <-st.done }
 func (st *siteStats) flush() {
 	st.mu.Lock()
+	hourNow := time.Now().Unix() / 3600
+	if hourNow != st.swept {
+		st.swept = hourNow
+		for domain, h := range st.entries {
+			if !slices.ContainsFunc(h.Hours[:], func(v hour) bool { return v.Start > hourNow-24 }) {
+				delete(st.entries, domain)
+				st.dirty[domain] = true
+			} else {
+				for i, row := range h.Hours {
+					if row.Start != 0 && row.Start <= hourNow-24 {
+						h.Hours[i] = hour{}
+						st.dirty[domain] = true
+					}
+				}
+				n := len(h.Recent)
+				h.Recent = slices.DeleteFunc(h.Recent, func(v failure) bool { return v.At.Unix()/3600 <= hourNow-24 })
+				if n != len(h.Recent) {
+					st.dirty[domain] = true
+				}
+			}
+		}
+	}
+	snapshots := map[string]history{}
 	writes := map[string][]byte{}
 	for domain := range st.dirty {
-		writes[domain], _ = json.Marshal(st.entries[domain])
+		if h := st.entries[domain]; h != nil {
+			snapshots[domain] = history{Hours: h.Hours, Recent: slices.Clone(h.Recent)}
+		} else {
+			writes[domain] = nil
+		}
 	}
 	clear(st.dirty)
 	st.mu.Unlock()
+	for name, h := range snapshots {
+		writes[name], _ = json.Marshal(h)
+	}
 	if len(writes) == 0 {
 		return
 	}
@@ -98,7 +138,12 @@ func (st *siteStats) flush() {
 			return err
 		}
 		for domain, raw := range writes {
-			if err = b.Put([]byte(domain), raw); err != nil {
+			if raw == nil {
+				err = b.Delete([]byte(domain))
+			} else {
+				err = b.Put([]byte(domain), raw)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -112,6 +157,7 @@ func (st *siteStats) flush() {
 		log.Print("保存站点统计失败，稍后重试")
 	}
 }
+
 func (s *Server) observe(domain, ip string, failed []string) {
 	st := s.stats
 	st.mu.Lock()
@@ -135,6 +181,7 @@ func (s *Server) observe(domain, ip string, failed []string) {
 	}
 	st.dirty[domain] = true
 }
+
 func (st *siteStats) summary(domain string, details bool) usage {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -156,6 +203,41 @@ func (st *siteStats) summary(domain string, details bool) usage {
 		}
 	}
 	return out
+}
+
+func (st *siteStats) retain(sites []Site) {
+	keep := make(map[string]bool, len(sites))
+	for _, v := range sites {
+		keep[v.Domain] = true
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for name := range st.entries {
+		if !keep[name] {
+			delete(st.entries, name)
+			st.dirty[name] = true
+		}
+	}
+}
+
+type certificateCache struct {
+	mu       sync.Mutex
+	revision atomic.Uint64
+	seen     uint64
+	dir      string
+	until    time.Time
+	entries  map[string]certificate
+}
+
+func (c *certificateCache) get(dir string) map[string]certificate {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rev := c.revision.Load()
+	if c.dir != dir || c.seen != rev || time.Now().After(c.until) {
+		c.entries = certificates(dir)
+		c.seen, c.dir, c.until = rev, dir, time.Now().Add(30*time.Second)
+	}
+	return c.entries
 }
 
 type certificate struct {
@@ -198,10 +280,20 @@ func (s *Server) usageAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows := map[string]usage{}
+	domain := r.URL.Query().Get("domain")
 	for _, site := range s.store.state.Sites {
-		rows[site.Domain] = s.stats.summary(site.Domain, r.URL.Query().Get("domain") == site.Domain)
+		if domain == "" || domain == site.Domain {
+			rows[site.Domain] = s.stats.summary(site.Domain, domain == site.Domain)
+		}
 	}
-	writeJSON(w, 200, map[string]any{"usage": rows, "certificates": certificates(filepath.Join(s.store.dir, s.store.state.certificateDir()))})
+	dir := filepath.Join(s.store.dir, s.store.state.certificateDir())
+	s.mu.Unlock()
+	defer s.mu.Lock()
+	var list map[string]certificate
+	if domain == "" {
+		list = s.certs.get(dir)
+	}
+	writeJSON(w, 200, map[string]any{"usage": rows, "certificates": list})
 }
 
 // Snapshot all current sites against one clock boundary. The overview does not
@@ -210,6 +302,7 @@ type siteSeries struct {
 	Visits  [24]int64 `json:"visits"`
 	Reports [24]int64 `json:"reports"`
 }
+
 type trafficOverview struct {
 	Start time.Time             `json:"start"`
 	Sites map[string]siteSeries `json:"sites"`

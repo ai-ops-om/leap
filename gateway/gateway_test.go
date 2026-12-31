@@ -14,6 +14,8 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddytls"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+
+	"github.com/ai-ops-om/leap/gateway/internal/redisstore"
 )
 
 func testApp(t *testing.T) (*App, *miniredis.Miniredis) {
@@ -21,7 +23,7 @@ func testApp(t *testing.T) (*App, *miniredis.Miniredis) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1, ContextTimeoutEnabled: true})
 	t.Cleanup(func() { _ = client.Close() })
-	return &App{client: client, DomainMap: "domain_map", Timeout: caddy.Duration(time.Second), logger: zap.NewNop()}, server
+	return &App{client: redisstore.Client{Client: client, Missing: errMissing}, DomainMap: "domain_map", Timeout: caddy.Duration(time.Second), logger: zap.NewNop()}, server
 }
 
 func serve(t *testing.T, h *Handler, method, path, host, body string) *httptest.ResponseRecorder {

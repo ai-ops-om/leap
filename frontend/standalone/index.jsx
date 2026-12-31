@@ -19,7 +19,9 @@ import {
 import ConfirmHost from "../src/ui/ConfirmHost";
 import MessageHost from "../src/ui/MessageHost";
 import { api, notify } from "./api";
-import { Settings, Accounts, Field } from "./Management";
+import { Settings } from "./Management";
+import { Accounts } from "./Accounts";
+import { Field } from "./Forms";
 import Gateway from "./Gateway";
 import Logs from "./Logs";
 import { useSecurityData, OTPField } from "./Security";
@@ -357,7 +359,15 @@ function App() {
   const version = useRef(0);
   async function reload() {
     const generation = ++version.current;
-    const data = await api("state");
+    const data = await api(
+      model?.revision
+        ? "state?revision=" + encodeURIComponent(model.revision)
+        : "state",
+    );
+    if (data.unchanged) {
+      if (generation === version.current) setModel((old) => old && { ...old });
+      return;
+    }
     if (generation === version.current)
       setModel({
         ...data,
@@ -443,7 +453,7 @@ function App() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [view, status?.authenticated]);
+  }, [view, status?.authenticated, model?.revision]);
   // Keep the original HTML indicator until the first usable screen is committed.
   useLayoutEffect(() => {
     if (status || error) document.getElementById("leap-boot")?.remove();

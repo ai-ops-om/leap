@@ -13,15 +13,15 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/ai-ops-om/leap/gateway"
-	"github.com/ai-ops-om/leap/standalone"
 	"github.com/caddyserver/caddy/v2"
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
 	_ "github.com/caddyserver/caddy/v2/modules/standard"
 	_ "github.com/mholt/caddy-ratelimit"
-	_ "github.com/pberkel/caddy-storage-redis"
 	_ "github.com/pberkel/caddy-tls-issuer-rate-limit"
 	_ "github.com/pberkel/caddy-tls-permission-policy"
+
+	_ "github.com/ai-ops-om/leap/gateway"
+	"github.com/ai-ops-om/leap/standalone"
 )
 
 var version = "dev"
@@ -46,7 +46,15 @@ func main() {
 	flags.IntVar(&o.HTTPSPort, "https-port", 443, "站点 HTTPS 端口")
 	flags.BoolVar(&o.HTTPOnly, "http-only", false, "仅限本地预览：关闭站点 HTTPS")
 	showEntry := flags.Bool("show-entry", false, "离线查看本机后台安全入口路径（需先停止服务）")
+	compact := flags.Bool("compact", false, "离线检查并压缩数据库，请先停止服务")
 	_ = flags.Parse(os.Args[1:])
+	if *compact {
+		if err := standalone.CompactDatabase(o.DataDir); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("数据库压缩与校验完成")
+		return
+	}
 	if *showEntry {
 		path, err := standalone.ShowEntry(o.DataDir)
 		if err != nil {

@@ -3,10 +3,9 @@ package gateway
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
-	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,7 +16,6 @@ import (
 	"github.com/caddyserver/caddy/v2/caddyconfig"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
 
@@ -26,7 +24,16 @@ func init() {
 	httpcaddyfile.RegisterGlobalOption("gateway", parseApp)
 }
 
-// App owns the business Redis client shared by HTTP and TLS modules.
+var errMissing = errors.New("gateway: no domain mapping")
+
+type remoteStore interface {
+	GetMapping(context.Context, string, string) (string, error)
+	ExistsMapping(context.Context, string, string) (bool, error)
+	Check(context.Context) error
+	Close() error
+}
+
+// App owns the routing state shared by HTTP and TLS modules.
 // Caddy configurations own separate instances so reloads do not replace globals.
 type App struct {
 	Local            bool `json:"local,omitempty"`
@@ -54,7 +61,7 @@ type App struct {
 	EntryDifficulty  int             `json:"entry_difficulty,omitempty"`
 	EntryBatchSize   int             `json:"entry_batch_size,omitempty"`
 
-	client          *redis.Client
+	client          remoteStore
 	logger          *zap.Logger
 	closeOnce       sync.Once
 	closeErr        error
@@ -105,21 +112,9 @@ func (a *App) Provision(ctx caddy.Context) error {
 	}
 	a.logger = ctx.Logger()
 	if !a.Local {
-		if _, _, err := net.SplitHostPort(a.Address); err != nil {
-			return fmt.Errorf("gateway Redis address: %w", err)
+		if err := a.openRemote(); err != nil {
+			return err
 		}
-
-		timeout := time.Duration(a.Timeout)
-		opts := &redis.Options{
-			Addr: a.Address, Username: a.Username, Password: a.Password, DB: a.DB,
-			PoolSize: a.PoolSize, MinIdleConns: a.MinIdleConns,
-			DialTimeout: timeout, ReadTimeout: timeout, WriteTimeout: timeout,
-			PoolTimeout: timeout, ContextTimeoutEnabled: true, MaxRetries: -1,
-		}
-		if a.TLSEnabled {
-			opts.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-		}
-		a.client = redis.NewClient(opts)
 	}
 	if a.CacheTTL < 0 || a.NegativeCacheTTL < 0 || a.CacheSize < 0 {
 		return fmt.Errorf("cache settings must be nonnegative")
@@ -176,7 +171,7 @@ func (a *App) requestContext(parent context.Context) (context.Context, context.C
 func (a *App) allowed(ctx context.Context, domain string) (bool, error) {
 	if a.Local || a.cache.enabled() || strings.Contains(domain, ":") {
 		_, err := a.rawMapping(ctx, domain)
-		if err == redis.Nil {
+		if err == errMissing {
 			return false, nil
 		}
 		return err == nil, err
@@ -186,7 +181,7 @@ func (a *App) allowed(ctx context.Context, domain string) (bool, error) {
 	// Keep the original byte-for-byte Redis field lookup; never rewrite keys.
 	a.redisOps.Add(1)
 	start := time.Now()
-	exists, err := a.client.HExists(ctx, a.DomainMap, domain).Result()
+	exists, err := a.client.ExistsMapping(ctx, a.DomainMap, domain)
 	a.redisMicros.Add(uint64(time.Since(start).Microseconds()))
 	if err != nil {
 		a.redisErrors.Add(1)

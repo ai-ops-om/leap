@@ -117,7 +117,7 @@ func (s *Server) setAdminHTTPS(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		defer cancel()
-		provider := s.factory(a)
+		provider := s.dns(a)
 		zones, err := provider.Zones(ctx)
 		if err != nil {
 			writeError(w, 502, err.Error())

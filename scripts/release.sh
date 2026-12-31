@@ -12,7 +12,7 @@ fi
 npm --prefix frontend run build
 mkdir -p dist
 for arch in amd64 arm64; do
-  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -trimpath \
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -tags leap_local -mod=readonly -trimpath \
     -ldflags="-s -w -X main.version=$version" -o "dist/leap-linux-$arch" ./cmd/leap
 done
 cd dist

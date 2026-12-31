@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/caddyserver/caddy/v2"
-	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -21,6 +20,7 @@ type mapping struct {
 	exists, hasValue bool
 	expires          time.Time
 }
+
 type mappingCache struct {
 	mu                 sync.Mutex
 	entries            map[string]*list.Element
@@ -34,6 +34,7 @@ type mappingCache struct {
 func newMappingCache(size int, positive, negative time.Duration) *mappingCache {
 	return &mappingCache{entries: map[string]*list.Element{}, lru: list.New(), size: size, positive: positive, negative: negative}
 }
+
 func (c *mappingCache) enabled() bool { return c != nil && c.size > 0 && c.positive > 0 }
 func (c *mappingCache) get(host string) (mapping, bool) {
 	if !c.enabled() {
@@ -54,6 +55,7 @@ func (c *mappingCache) get(host string) (mapping, bool) {
 	c.lru.MoveToFront(e)
 	return v, true
 }
+
 func (c *mappingCache) epoch() uint64 { c.mu.Lock(); defer c.mu.Unlock(); return c.generation }
 func (c *mappingCache) put(v mapping, generation uint64) {
 	if !c.enabled() {
@@ -84,6 +86,7 @@ func (c *mappingCache) put(v mapping, generation uint64) {
 		c.lru.Remove(e)
 	}
 }
+
 func (c *mappingCache) clear() {
 	if c == nil {
 		return
@@ -94,6 +97,7 @@ func (c *mappingCache) clear() {
 	c.entries = map[string]*list.Element{}
 	c.lru.Init()
 }
+
 func (a *App) rawMapping(ctx context.Context, host string) (string, error) {
 	_, raw, err := a.mappingForHost(ctx, host)
 	return raw, err
@@ -104,7 +108,7 @@ func (a *App) rawMapping(ctx context.Context, host string) (string, error) {
 // authority, which remains part of the browser proof and Origin checks.
 func (a *App) mappingForHost(ctx context.Context, host string) (string, string, error) {
 	raw, err := a.rawExactMapping(ctx, host)
-	if errors.Is(err, redis.Nil) {
+	if errors.Is(err, errMissing) {
 		name, port, splitErr := net.SplitHostPort(host)
 		number, portErr := strconv.Atoi(port)
 		if splitErr == nil && portErr == nil && name != "" && number > 0 && number <= 65535 {
@@ -117,19 +121,19 @@ func (a *App) mappingForHost(ctx context.Context, host string) (string, string, 
 
 func (a *App) rawExactMapping(ctx context.Context, host string) (string, error) {
 	if a.Local {
-		return a.localValue(ctx, host, false)
+		return a.localValue(ctx, host)
 	}
 	if v, ok := a.cache.get(host); ok && v.hasValue {
 		a.cacheHits.Add(1)
 		if !v.exists {
-			return "", redis.Nil
+			return "", errMissing
 		}
 		return v.raw, nil
 	}
 	load := func(parent context.Context) (any, error) {
 		if v, ok := a.cache.get(host); ok && v.hasValue {
 			if !v.exists {
-				return "", redis.Nil
+				return "", errMissing
 			}
 			return v.raw, nil
 		}
@@ -142,12 +146,12 @@ func (a *App) rawExactMapping(ctx context.Context, host string) (string, error) 
 		a.cacheMisses.Add(1)
 		a.redisOps.Add(1)
 		start := time.Now()
-		raw, err := a.client.HGet(bounded, a.DomainMap, host).Result()
+		raw, err := a.client.GetMapping(bounded, a.DomainMap, host)
 		a.redisMicros.Add(uint64(time.Since(start).Microseconds()))
-		if err != nil && !errors.Is(err, redis.Nil) {
+		if err != nil && !errors.Is(err, errMissing) {
 			a.redisErrors.Add(1)
 		}
-		if a.cache.enabled() && len(raw) <= 64<<10 && (err == nil || errors.Is(err, redis.Nil)) {
+		if a.cache.enabled() && len(raw) <= 64<<10 && (err == nil || errors.Is(err, errMissing)) {
 			a.cache.put(mapping{host: host, raw: raw, exists: err == nil, hasValue: true}, epoch)
 		}
 		return raw, err
@@ -180,6 +184,7 @@ func init() { caddy.RegisterModule(CacheAdmin{}) }
 func (CacheAdmin) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{ID: "admin.api.gateway_cache", New: func() caddy.Module { return new(CacheAdmin) }}
 }
+
 func (CacheAdmin) Routes() []caddy.AdminRoute {
 	return []caddy.AdminRoute{{Pattern: "/gateway/stats", Handler: caddy.AdminHandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		if r.Method != http.MethodGet {

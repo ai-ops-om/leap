@@ -15,6 +15,7 @@ type Fallback struct {
 	URLs   []string `json:"urls,omitempty"`
 	Source string   `json:"source,omitempty"`
 }
+
 type Group struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -52,6 +53,7 @@ func normalizeURLs(values []string, domain string) ([]string, error) {
 	}
 	return result, nil
 }
+
 func (site *Site) normalize() error {
 	targets, err := normalizeURLs(site.destinations(), site.Domain)
 	if err != nil {
@@ -80,6 +82,7 @@ func (site *Site) normalize() error {
 	}
 	return nil
 }
+
 func validateReferences(value state) error {
 	groups := map[string]bool{"": true}
 	for _, g := range value.Groups {
@@ -158,7 +161,8 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request, id string) {
 		writeError(w, 400, "此域名是管理后台地址，请使用其他入口域名")
 		return
 	}
-	next := copyState(s.store.state)
+	next := s.store.state
+	next.Sites = slices.Clone(next.Sites)
 	site := Site{ID: id, Domain: domain, Target: input.Target, Targets: input.Targets, Fallback: input.Fallback, AccountID: input.AccountID, Zone: input.Zone, GroupID: input.GroupID, Enabled: input.Enabled, CreatedAt: time.Now().UTC().Format(time.RFC3339)}
 	if err = site.normalize(); err != nil {
 		writeError(w, 400, err.Error())
@@ -184,7 +188,7 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request, id string) {
 		writeError(w, 400, e.Error())
 		return
 	}
-	provider := s.factory(a)
+	provider := s.dns(a)
 	zones, e := provider.Zones(ctx)
 	if e != nil {
 		writeError(w, 502, e.Error())
@@ -200,13 +204,13 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request, id string) {
 	if index >= 0 && id == "" {
 		// Creating the same domain appends unique destinations without touching DNS.
 		old := next.Sites[index]
-		old.Targets = append(old.destinations(), site.Targets...)
+		old.Targets = append(slices.Clone(old.destinations()), site.Targets...)
 		if err = old.normalize(); err != nil {
 			writeError(w, 400, err.Error())
 			return
 		}
 		next.Sites[index] = old
-		if err = s.commit(next); err != nil {
+		if err = s.commitSite(next, index); err != nil {
 			writeError(w, 500, err.Error())
 			return
 		}
@@ -249,12 +253,12 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request, id string) {
 		site.Message = "站点已停用，原 DNS 解析保留"
 	}
 	next.Sites[index] = site
-	if err = s.commit(next); err != nil {
+	if err = s.commitSite(next, index); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
 	if syncDNS {
-		site = s.syncSite(ctx, site.ID, provider)
+		site = s.syncSite(ctx, site.ID, provider, false)
 	}
 	writeJSON(w, 200, site)
 }
@@ -333,6 +337,15 @@ func (s *Server) batchAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch in.Action {
+	case "sync":
+		auditObject(w, "同步站点解析", len(in.IDs))
+		progress, err := s.startBatch(selected)
+		if err != nil {
+			writeError(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 202, progress)
+		return
 	case "preview-delete":
 		auditObject(w, "核对删除范围", len(in.IDs))
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)

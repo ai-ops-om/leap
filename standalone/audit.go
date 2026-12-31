@@ -25,6 +25,7 @@ type auditEntry struct {
 	Result string    `json:"result"`
 	Alert  bool      `json:"alert"`
 }
+
 type auditedResponse struct {
 	http.ResponseWriter
 	entry  auditEntry
@@ -35,6 +36,7 @@ func (w *auditedResponse) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
 }
+
 func auditObject(w http.ResponseWriter, label string, count int) {
 	if a, ok := w.(*auditedResponse); ok {
 		a.entry.Object = short(label, 160)
@@ -43,6 +45,7 @@ func auditObject(w http.ResponseWriter, label string, count int) {
 		}
 	}
 }
+
 func auditAction(r *http.Request) string {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch path {
@@ -124,6 +127,7 @@ func auditAction(r *http.Request) string {
 	}
 	return "管理操作"
 }
+
 func (s *Server) startAudit(w http.ResponseWriter, r *http.Request, authenticated bool) *auditedResponse {
 	actor := "admin"
 	if !authenticated {
@@ -144,6 +148,7 @@ func (s *Server) startAudit(w http.ResponseWriter, r *http.Request, authenticate
 	}
 	return &auditedResponse{ResponseWriter: w, entry: e}
 }
+
 func (s *Server) finishAudit(w *auditedResponse) {
 	e := w.entry
 	if w.status == 429 {
@@ -219,7 +224,12 @@ func (s *Server) audit(e auditEntry) {
 		s.lastAlert = e.ID
 	}
 }
+
 func (s *Server) readAudit(limit int) []auditEntry {
+	return s.auditSince(limit, 0)
+}
+
+func (s *Server) auditSince(limit int, after uint64) []auditEntry {
 	events := []auditEntry{}
 	_ = s.store.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte("audit"))
@@ -228,6 +238,9 @@ func (s *Server) readAudit(limit int) []auditEntry {
 		}
 		c := b.Cursor()
 		for k, v := c.Last(); k != nil && len(events) < limit; k, v = c.Prev() {
+			if binary.BigEndian.Uint64(k) <= after {
+				break
+			}
 			var e auditEntry
 			if json.Unmarshal(v, &e) == nil {
 				events = append(events, e)
@@ -237,6 +250,7 @@ func (s *Server) readAudit(limit int) []auditEntry {
 	})
 	return events
 }
+
 func (s *Server) securityAlert(r *http.Request, action string) {
 	e := auditEntry{Action: action, Actor: "admin", IP: s.clientIP(r), Device: deviceName(r.UserAgent()), Result: "提醒", Alert: true}
 	if action == "连续登录失败" {
@@ -245,6 +259,7 @@ func (s *Server) securityAlert(r *http.Request, action string) {
 	s.audit(e)
 	s.enqueueAlert(e)
 }
+
 func (s *Server) acknowledge(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID uint64 `json:"id"`

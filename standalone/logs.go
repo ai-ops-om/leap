@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ type logEntry struct {
 	Status   int       `json:"status,omitempty"`
 	Duration float64   `json:"duration,omitempty"`
 }
+
 type logRing struct {
 	mu      sync.Mutex
 	count   uint64
@@ -44,6 +46,7 @@ func (r *logRing) add(e logEntry) {
 	r.entries[r.count%logCapacity] = e
 	r.count++
 }
+
 func (r *logRing) recent() []logEntry {
 	return r.after(0)
 }
@@ -66,6 +69,7 @@ func (r *logRing) after(id uint64) []logEntry {
 
 type localLogs struct {
 	monitor           *serviceMonitor
+	certs             *certificateCache
 	key               string
 	service, requests logRing
 	stop              chan struct{}
@@ -166,6 +170,7 @@ func init() { caddy.RegisterModule(consoleWriter{}) }
 func (consoleWriter) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{ID: "caddy.logging.writers.site_console", New: func() caddy.Module { return new(consoleWriter) }}
 }
+
 func (consoleWriter) String() string      { return "site console" }
 func (w consoleWriter) WriterKey() string { return "site-console:" + w.Instance }
 func (w consoleWriter) OpenWriter() (io.WriteCloser, error) {
@@ -174,6 +179,7 @@ func (w consoleWriter) OpenWriter() (io.WriteCloser, error) {
 	}
 	return nil, errors.New("no local console log destination")
 }
+
 func (l *localLogs) Close() error { return nil }
 
 func short(v string, maxBytes int) string {
@@ -206,6 +212,9 @@ func (l *localLogs) Write(p []byte) (int, error) {
 		}
 		l.requests.add(logEntry{Method: short(req.Method, 16), Host: short(req.Host, 260), Path: short(path, 512), IP: short(req.IP, 64), Status: event.Status, Duration: event.Duration * 1000})
 	} else {
+		if l.certs != nil && (event.Logger == "tls.obtain" || event.Logger == "tls.renew") {
+			l.certs.revision.Add(1)
+		}
 		host := event.Identifier
 		if host == "" {
 			host = event.Domain
@@ -221,6 +230,7 @@ func (l *localLogs) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
 func (l *localLogs) attach(raw []byte) ([]byte, error) {
 	var config map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &config); err != nil {
@@ -241,16 +251,24 @@ func (l *localLogs) attach(raw []byte) ([]byte, error) {
 	config["logging"], _ = json.Marshal(logging)
 	return json.Marshal(config)
 }
+
 func (s *Server) logsAPI(w http.ResponseWriter, r *http.Request) {
-	var entries []logEntry
-	switch r.URL.Query().Get("kind") {
+	var ring *logRing
+	q := r.URL.Query()
+	switch q.Get("kind") {
 	case "service":
-		entries = s.logs.service.recent()
+		ring = &s.logs.service
 	case "requests":
-		entries = s.logs.requests.recent()
+		ring = &s.logs.requests
 	default:
 		writeError(w, 400, "请选择日志类型")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"entries": entries, "limit": logCapacity})
+	after, err := strconv.ParseUint(q.Get("after"), 10, 64)
+	reset := err != nil || q.Get("stream") != s.logs.key
+	if reset {
+		after = 0
+	}
+	entries := ring.after(after)
+	writeJSON(w, 200, map[string]any{"entries": entries, "stream": s.logs.key, "reset": reset, "limit": logCapacity})
 }

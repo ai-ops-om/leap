@@ -43,12 +43,15 @@ func (s *Site) track(r record) {
 	s.Managed = slices.DeleteFunc(s.Managed, func(b dnsBinding) bool { return b.Type == r.Type })
 	s.Managed = append(s.Managed, dnsBinding{r.ID, r.Type, r.Value})
 }
+
 func nameMatches(r record, domain string) bool {
 	return strings.EqualFold(strings.TrimSuffix(r.Name, "."), domain)
 }
+
 func plainAddress(r record) bool {
 	return r.ID != "" && !r.Proxied && !r.Disabled && (r.Line == "" || r.Line == "0") && (r.Type == "A" || r.Type == "AAAA")
 }
+
 func sameAddress(a, b string) bool {
 	x, err := netip.ParseAddr(a)
 	if err != nil {
@@ -57,12 +60,13 @@ func sameAddress(a, b string) bool {
 	y, err := netip.ParseAddr(b)
 	return err == nil && x == y
 }
+
 func (s *Server) deletionRecords(ctx context.Context, site Site) (DNS, []record, error) {
 	a, err := s.account(site.AccountID)
 	if err != nil {
 		return nil, nil, err
 	}
-	client := s.factory(a)
+	client := s.dns(a)
 	zones, err := client.Zones(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -155,9 +159,17 @@ func (s *Server) deleteSites(ctx context.Context, selected map[string]bool, conf
 		if !selected[site.ID] {
 			continue
 		}
+		if site.RetryAt != 0 {
+			site.RetryAt = 0
+			if err := s.updateSite(site); err != nil {
+				return err
+			}
+		}
 		if err := s.removeDNS(ctx, site, confirmed[site.ID]); err != nil {
+			s.audit(auditEntry{Actor: "admin", Action: "清理站点解析", Object: site.Domain, Result: "失败"})
 			return fmt.Errorf("%s：%w。已保留本地站点，部分 DNS 可能已删除，重试会先核对现有记录", site.Domain, err)
 		}
+		s.audit(auditEntry{Actor: "admin", Action: "核对并清理站点解析", Object: site.Domain, Result: "完成"})
 	}
 	return s.commit(next)
 }
@@ -185,7 +197,7 @@ func (s *Server) legacyCleanup(w http.ResponseWriter, r *http.Request, a Account
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	client := s.factory(a)
+	client := s.dns(a)
 	zones, err := client.Zones(ctx)
 	if err != nil {
 		writeError(w, 502, err.Error())

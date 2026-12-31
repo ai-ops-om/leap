@@ -19,7 +19,6 @@ import (
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
 
@@ -114,7 +113,7 @@ func (h *Handler) check(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {
 	host := r.Host
 	site, raw, err := h.app.mappingForHost(r.Context(), host)
-	if errors.Is(err, redis.Nil) {
+	if errors.Is(err, errMissing) {
 		writeText(w, http.StatusNotFound, fmt.Sprintf("<h1>Default for %s</h1>", host))
 		return
 	}
@@ -141,7 +140,7 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, cached.raw)
 		return
 	}
-	_, ignored, err := parseTargets(raw)
+	_, ignored, err := h.app.targets(r.Context(), site, raw)
 	if err != nil {
 		h.app.invalidMappings.Add(1)
 		h.app.logger.Error("invalid domain mapping", zap.String("domain", host), zap.Error(err))
@@ -169,6 +168,7 @@ func parseURLs(raw string) ([]string, error) {
 	urls, _, err := parseTargets(raw)
 	return urls, err
 }
+
 func parseTargets(raw string) ([]string, int, error) {
 	raw = strings.TrimSpace(raw)
 	urls := []string{}
@@ -245,7 +245,7 @@ func (h *Handler) logFail(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "unknown report domain"})
 		return
 	}
-	targets, err := parseURLs(raw)
+	targets, _, err := h.app.targets(r.Context(), site, raw)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid domain mapping"})
 		return
@@ -325,6 +325,7 @@ func (d *reportDeduper) accept(host, ip, target string, now time.Time) bool {
 	d.seen[key] = now.Add(30 * time.Second)
 	return true
 }
+
 func (a *App) probeOptions() map[string]any {
 	parallel := a.ProbeParallelism
 	if parallel == 0 {

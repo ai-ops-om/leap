@@ -10,7 +10,7 @@ import {
   UiButton,
 } from "../src/ui";
 import { api, lines, address, providerName } from "./api";
-import { Field, Pick, Popup, useTask } from "./Management";
+import { Field, Pick, Popup, useTask } from "./Forms";
 
 function targetParts(value) {
   const m = value.match(/^(https?):\/\/(.*)$/i);

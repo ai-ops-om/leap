@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { UiButton, UiCard, UiMessage, UiSwitch, UiAlert } from "../src/ui";
-import { Field, Pick, Popup, useTask } from "./Management";
+import { Field, Pick, Popup, useTask } from "./Forms";
 import { AuthFields } from "./Security";
 import { address, api, providerName, dateLabel } from "./api";
 

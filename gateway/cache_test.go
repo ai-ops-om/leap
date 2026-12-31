@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/ai-ops-om/leap/gateway/internal/redisstore"
 )
 
 type countingHook struct {
@@ -25,9 +27,11 @@ func (h *countingHook) DialHook(next redis.DialHook) redis.DialHook {
 		return next(ctx, network, address)
 	}
 }
+
 func (h *countingHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return next
 }
+
 func (h *countingHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
 		err := next(ctx, cmd)
@@ -46,7 +50,7 @@ func TestMappingCacheCoalescesAndInvalidates(t *testing.T) {
 	a.cache = newMappingCache(100, 3*time.Second, time.Second)
 	server.HSet("domain_map", "example.com", "https://old.example/")
 	hook := &countingHook{started: make(chan struct{}), release: make(chan struct{})}
-	a.client.AddHook(hook)
+	a.client.(redisstore.Client).AddHook(hook)
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Go(func() {
@@ -70,7 +74,7 @@ func TestMappingCacheCoalescesAndInvalidates(t *testing.T) {
 	if value, _ := a.rawMapping(context.Background(), "example.com"); value != "https://new.example/" {
 		t.Fatal("explicit invalidation did not expose new data")
 	}
-	if _, err := a.rawMapping(context.Background(), "missing.example"); !errors.Is(err, redis.Nil) {
+	if _, err := a.rawMapping(context.Background(), "missing.example"); !errors.Is(err, errMissing) {
 		t.Fatal(err)
 	}
 	server.HSet("domain_map", "missing.example", "")
@@ -82,12 +86,13 @@ func TestMappingCacheCoalescesAndInvalidates(t *testing.T) {
 		t.Fatalf("empty mapped domain must remain authorized: %v %v", ok, err)
 	}
 }
+
 func TestInvalidationDoesNotCacheInflightOldResult(t *testing.T) {
 	a, server := testApp(t)
 	a.cache = newMappingCache(10, time.Minute, time.Second)
 	server.HSet("domain_map", "example.com", "https://old.example/")
 	hook := &countingHook{started: make(chan struct{}), release: make(chan struct{})}
-	a.client.AddHook(hook)
+	a.client.(redisstore.Client).AddHook(hook)
 	done := make(chan struct{})
 	go func() { _, _ = a.rawMapping(context.Background(), "example.com"); close(done) }()
 	<-hook.started
@@ -99,6 +104,7 @@ func TestInvalidationDoesNotCacheInflightOldResult(t *testing.T) {
 		t.Fatalf("stale inflight data was cached: %s %v", value, err)
 	}
 }
+
 func TestExpiredCacheFailsClosedAndLivenessDoesNotNeedRedis(t *testing.T) {
 	a, server := testApp(t)
 	a.cache = newMappingCache(2, 20*time.Millisecond, 5*time.Millisecond)
@@ -120,6 +126,7 @@ func TestExpiredCacheFailsClosedAndLivenessDoesNotNeedRedis(t *testing.T) {
 		t.Fatal("readiness hid Redis failure")
 	}
 }
+
 func TestTargetCleaningAndReportValidation(t *testing.T) {
 	urls, ignored, err := parseTargets(`[" https://a.example/ ","javascript:alert(1)","https://a.example/","https://b.example/"]`)
 	if err != nil || ignored != 2 || len(urls) != 2 || urls[0] != "https://a.example/" || urls[1] != "https://b.example/" {

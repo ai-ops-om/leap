@@ -18,8 +18,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 )
 
 const entryLifetime = 90 * time.Second
@@ -250,16 +248,19 @@ func decodeEntry(w http.ResponseWriter, r *http.Request, value any) bool {
 }
 
 func (h *Handler) entryMapping(w http.ResponseWriter, r *http.Request, fallback ...bool) ([]string, string, bool) {
-	raw, err := h.app.rawMapping(r.Context(), r.Host)
+	site, raw, err := h.app.mappingForHost(r.Context(), r.Host)
 	if err != nil {
-		if errors.Is(err, redis.Nil) {
+		if errors.Is(err, errMissing) {
 			writeJSON(w, 404, map[string]string{"error": "entry not found"})
 			return nil, "", false
 		}
 		writeJSON(w, 503, map[string]string{"error": "entry mapping unavailable"})
 		return nil, "", false
 	}
-	urls, _, err := parseTargets(raw)
+	if v := h.app.route(r.Context(), site); v != nil && v.raw == raw && (len(fallback) == 0 || !fallback[0]) {
+		return v.targets, v.revision, true
+	}
+	urls, _, err := h.app.targets(r.Context(), site, raw)
 	if err != nil {
 		writeJSON(w, 503, map[string]string{"error": "invalid entry mapping"})
 		return nil, "", false

@@ -12,19 +12,35 @@ import {
 import PageControls from "../src/components/PageControls";
 import { Search } from "../src/kube-design/icons";
 import { api, confirmAction, dateLabel, notify } from "./api";
-import { Field, Popup, useTask } from "./Management";
+import { Field, Popup, useTask } from "./Forms";
 import "./security.css";
 
 export function useSecurityData(path = "security", interval = 10000) {
   const [data, setData] = useState(null),
     [error, setError] = useState("");
-  const seq = useRef(0);
+  const seq = useRef(0),
+    auditCursor = useRef("");
   const load = async () => {
     const id = ++seq.current;
     try {
-      const next = await api(path);
+      const next = await api(
+        path + (path === "security/audit" ? auditCursor.current : ""),
+      );
       if (id === seq.current) {
-        setData(next);
+        if (path === "security/audit") {
+          if (next.reset || next.events.length)
+            auditCursor.current =
+              "?stream=" +
+              encodeURIComponent(next.stream) +
+              "&after=" +
+              (next.events[0]?.id || 0);
+          setData((old) => ({
+            ...next,
+            events: next.reset
+              ? next.events
+              : [...next.events, ...(old?.events || [])].slice(0, next.limit),
+          }));
+        } else setData(next);
         setError("");
       }
     } catch (e) {

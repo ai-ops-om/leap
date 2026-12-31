@@ -1,6 +1,20 @@
 import { UiMessage, UiMessageBox } from "../src/ui";
 let csrf = "";
-export async function api(path, method = "GET", data) {
+// Share concurrent polling reads, never cache completed responses or writes.
+const reads = new Map();
+export function api(path, method = "GET", data) {
+  if (method !== "GET") {
+    reads.clear();
+    return request(path, method, data);
+  }
+  if (reads.has(path)) return reads.get(path);
+  const pending = request(path, method, data).finally(() => {
+    if (reads.get(path) === pending) reads.delete(path);
+  });
+  reads.set(path, pending);
+  return pending;
+}
+async function request(path, method, data) {
   const options = { method, headers: { "X-CSRF-Token": csrf } };
   if (data instanceof FormData) options.body = data;
   else if (method !== "GET") {

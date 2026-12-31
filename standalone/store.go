@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -21,6 +22,7 @@ type Settings struct {
 	IPv4 string `json:"ipv4"`
 	IPv6 string `json:"ipv6"`
 }
+
 type Account struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -28,10 +30,12 @@ type Account struct {
 	Secret   string `json:"-"`
 	Sealed   string `json:"sealed,omitempty"`
 }
+
 type Zone struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
+
 type Site struct {
 	Managed   []dnsBinding `json:"managed,omitempty"`
 	ID        string       `json:"id"`
@@ -44,11 +48,14 @@ type Site struct {
 	Zone      Zone         `json:"zone"`
 	Enabled   bool         `json:"enabled"`
 
-	DNSStatus string `json:"dns_status"`
-	Message   string `json:"message"`
-	SyncedAt  string `json:"synced_at,omitempty"`
-	CreatedAt string `json:"created_at"`
+	RetryAt    int64  `json:"retry_at,omitempty"`
+	RetryCount int    `json:"retry_count,omitempty"`
+	DNSStatus  string `json:"dns_status"`
+	Message    string `json:"message"`
+	SyncedAt   string `json:"synced_at,omitempty"`
+	CreatedAt  string `json:"created_at"`
 }
+
 type state struct {
 	AdminHTTPS            adminHTTPS `json:"admin_https,omitzero"`
 	CertificateGeneration int64      `json:"certificate_generation,omitempty"`
@@ -60,11 +67,14 @@ type state struct {
 	Sites                 []Site     `json:"sites"`
 	Groups                []Group    `json:"groups"`
 }
+
 type localStore struct {
-	db    *bolt.DB
-	aead  cipher.AEAD
-	state state
-	dir   string
+	db       *bolt.DB
+	aead     cipher.AEAD
+	state    state
+	dir      string
+	patched  bool
+	revision uint64
 }
 
 func randomID(n int) string {
@@ -74,6 +84,7 @@ func randomID(n int) string {
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
+
 func openStore(dir string) (*localStore, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -135,6 +146,9 @@ func openStore(dir string) (*localStore, error) {
 			return fail(errors.New("不支持的数据版本"))
 		}
 	}
+	if err = s.readPatches(); err != nil {
+		return fail(err)
+	}
 	for i := range s.state.Sites {
 		site := &s.state.Sites[i]
 		site.Targets = site.destinations()
@@ -142,6 +156,7 @@ func openStore(dir string) (*localStore, error) {
 	}
 	return s, nil
 }
+
 func (s *localStore) save(next state) error {
 	b, err := json.Marshal(next)
 	if err != nil {
@@ -152,12 +167,20 @@ func (s *localStore) save(next state) error {
 		if e != nil {
 			return e
 		}
+		if tx.Bucket(sitePatches) != nil {
+			if err := tx.DeleteBucket(sitePatches); err != nil {
+				return err
+			}
+		}
 		return bucket.Put([]byte("state"), b)
 	}); err == nil {
+		s.revision++
+		s.patched = false
 		s.state = next
 	}
 	return err
 }
+
 func (s *localStore) seal(id, secret string) string {
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
@@ -165,6 +188,7 @@ func (s *localStore) seal(id, secret string) string {
 	}
 	return base64.RawStdEncoding.EncodeToString(s.aead.Seal(nonce, nonce, []byte(secret), []byte(id)))
 }
+
 func (s *localStore) open(a Account) (string, error) {
 	b, err := base64.RawStdEncoding.DecodeString(a.Sealed)
 	if err != nil || len(b) < s.aead.NonceSize() {
@@ -176,12 +200,20 @@ func (s *localStore) open(a Account) (string, error) {
 	}
 	return string(raw), nil
 }
+
 func copyState(value state) state {
-	b, _ := json.Marshal(value)
-	var next state
-	_ = json.Unmarshal(b, &next)
-	return next
+	value.Accounts = slices.Clone(value.Accounts)
+	value.Groups = slices.Clone(value.Groups)
+	value.Sites = slices.Clone(value.Sites)
+	for i := range value.Sites {
+		v := &value.Sites[i]
+		v.Targets = slices.Clone(v.Targets)
+		v.Fallback.URLs = slices.Clone(v.Fallback.URLs)
+		v.Managed = slices.Clone(v.Managed)
+	}
+	return value
 }
+
 func hashPassword(password string) (string, error) {
 	if len(password) < 12 || len(password) > 72 {
 		return "", errors.New("密码请使用 12–72 个字节")
