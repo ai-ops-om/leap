@@ -96,7 +96,7 @@ func New(o Options) (*Server, string, error) {
 	}
 	server.updates = newUpdateManager(o.Version)
 	server.stats = newSiteStats(s.db)
-	server.logs = &localLogs{key: randomID(16), monitor: newServiceMonitor()}
+	server.logs = &localLogs{key: randomID(16), monitor: newServiceMonitor(o.DataDir)}
 	logDestinations.Store(server.logs.key, server.logs)
 	return server, code, nil
 }
@@ -111,6 +111,12 @@ func (s *Server) StartGateway() error {
 	defer s.mu.Unlock()
 	return s.apply(s.store.state)
 }
+
+// AdminConnState is the connection callback for the separate management listener.
+func (s *Server) AdminConnState(c net.Conn, state http.ConnState) {
+	s.logs.monitor.admin.Observe(c, state)
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", s.api)

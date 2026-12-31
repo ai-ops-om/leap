@@ -155,6 +155,10 @@ func (s *Server) applyGateway(value state) error {
 			return err
 		}
 		s.gatewayApp = module.(*gateway.App)
+		m := s.logs.monitor
+		m.mu.Lock()
+		m.gatewayConnections = s.gatewayApp.TCPConnections
+		m.mu.Unlock()
 		s.activeStorage = storage
 	}
 	return s.gatewayApp.ReplaceLocalSites(localSites(value), s.options.AdminDomain, s.observe)

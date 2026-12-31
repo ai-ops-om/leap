@@ -456,6 +456,7 @@
   overflow-wrap: anywhere;
 }
 .service-panel dd small {
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
   color: var(--dk-muted);
@@ -475,11 +476,11 @@
   .service-panel dl {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .service-panel dl > div:nth-child(3n + 1) {
+  .service-panel dl:not(.service-resources) > div:nth-child(3n + 1) {
     border: 0;
     padding-left: 0;
   }
-  .service-panel dl > div:nth-child(3n) {
+  .service-panel dl:not(.service-resources) > div:nth-child(3n) {
     padding-right: 0;
   }
 }
@@ -500,11 +501,11 @@
   .service-panel dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .service-panel dl > div:nth-child(odd) {
+  .service-panel dl:not(.service-resources) > div:nth-child(odd) {
     padding: 0 12px 0 0;
     border: none;
   }
-  .service-panel dl > div:nth-child(even) {
+  .service-panel dl:not(.service-resources) > div:nth-child(even) {
     border-left: 1px solid #e5ebf1;
     padding: 0 0 0 12px;
   }
@@ -516,5 +517,74 @@
   }
   .service-spark {
     width: 32%;
+  }
+}
+
+.service-panel .service-resources {
+  border-top: 1px solid #e5ebf1;
+  padding-top: 14px;
+  grid-template-columns: 1fr 1fr 1fr 1.65fr;
+}
+.service-resources dt span {
+  margin-left: 6px;
+  font-size: 11px;
+}
+.resource-caption {
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--dk-muted);
+}
+.resource-caption small {
+  font-size: inherit;
+}
+.service-disk-track {
+  height: 7px;
+  position: relative;
+  flex: 1;
+  margin-left: 8px;
+  background: var(--dk-background);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.service-disk-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+@media (max-width: 1160px) {
+  .service-panel .service-resources {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .service-resources > div:nth-child(odd) {
+    border: none;
+    padding-left: 0;
+  }
+  .service-resources > div:nth-child(even) {
+    padding-right: 0;
+  }
+}
+@media (max-width: 740px) {
+  .service-panel .service-resources > div:nth-child(odd) {
+    border: 0;
+    padding: 0 12px 0 0;
+  }
+  .service-panel .service-resources > div:nth-child(even) {
+    padding: 0 0 0 12px;
+  }
+  .service-resources .service-spark {
+    width: 26%;
+  }
+  .service-panel dd strong {
+    white-space: nowrap;
+  }
+  .service-panel .service-spark {
+    flex-shrink: 3;
+  }
+  .service-resources dd strong small {
+    margin-left: 0;
+  }
+  .resource-caption {
+    font-size: 11px;
   }
 }

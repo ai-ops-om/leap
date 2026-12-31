@@ -37,7 +37,7 @@ func main() {
 		return
 	}
 	flags := flag.NewFlagSet("leap", flag.ExitOnError)
-	o := standalone.Options{Version:version}
+	o := standalone.Options{Version: version}
 	flags.StringVar(&o.DataDir, "data-dir", "./gateway-data", "本机数据和证书目录（备份时请使用页面导出）")
 	flags.StringVar(&o.AdminListen, "listen", ":8080", "管理页面监听地址")
 	flags.StringVar(&o.AdminDomain, "admin-domain", "", "可选：管理后台域名，Caddy 自动签发 HTTPS（DNS 需已指向本机）")
@@ -73,7 +73,7 @@ func main() {
 	} else {
 		fmt.Println("首次设置建议在可信网络完成。公网使用请通过 --admin-domain 启用 HTTPS 后台。")
 	}
-	server := &http.Server{Handler: console.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	server := &http.Server{Handler: console.Handler(), ConnState: console.AdminConnState, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	failures := make(chan error, 1)
 	go func() { failures <- server.Serve(listener) }()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

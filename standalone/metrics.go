@@ -9,6 +9,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/ai-ops-om/leap/gateway"
+	"github.com/prometheus/procfs"
 )
 
 const (
@@ -24,26 +27,33 @@ type requestCounts struct {
 }
 
 type processReading struct {
-	at         time.Time
-	cpu        time.Duration
-	resident   uint64
-	heap       uint64
-	goroutines int
+	at               time.Time
+	cpu              time.Duration
+	resident         uint64
+	heap             uint64
+	goroutines       int
+	connections      int64
+	upload, download *float64
 	requestCounts
 }
 
 type servicePoint struct {
-	At         time.Time `json:"at"`
-	CPU        *float64  `json:"cpu_percent"`
-	Resident   uint64    `json:"resident_bytes,omitempty"`
-	Heap       uint64    `json:"heap_bytes"`
-	Goroutines int       `json:"goroutines"`
-	Rate       float64   `json:"requests_per_second"`
-	Latency    *float64  `json:"mean_ms"`
-	Errors     uint64    `json:"errors_5xx"`
+	At          time.Time `json:"at"`
+	CPU         *float64  `json:"cpu_percent"`
+	Resident    uint64    `json:"resident_bytes,omitempty"`
+	Heap        uint64    `json:"heap_bytes"`
+	Goroutines  int       `json:"goroutines"`
+	Connections int64     `json:"tcp_connections"`
+	Upload      *float64  `json:"upload_bytes_per_second"`
+	Download    *float64  `json:"download_bytes_per_second"`
+	Rate        float64   `json:"requests_per_second"`
+	Latency     *float64  `json:"mean_ms"`
+	Errors      uint64    `json:"errors_5xx"`
 }
 
 type serviceSnapshot struct {
+	Disk     *diskUsage     `json:"disk"`
+	Network  *networkUsage  `json:"network"`
 	Started  time.Time      `json:"started"`
 	Uptime   int64          `json:"uptime_seconds"`
 	Requests uint64         `json:"requests"`
@@ -51,15 +61,21 @@ type serviceSnapshot struct {
 }
 
 type serviceMonitor struct {
-	mu         sync.Mutex
-	started    time.Time
-	counts     requestCounts
-	samples    []processReading
-	stop, done chan struct{}
+	admin              gateway.TCPGauge
+	gatewayConnections func() int64
+	dataDir            string
+	disk               *diskUsage
+	previous           procfs.NetDev
+	network            networkUsage
+	mu                 sync.Mutex
+	started            time.Time
+	counts             requestCounts
+	samples            []processReading
+	stop, done         chan struct{}
 }
 
-func newServiceMonitor() *serviceMonitor {
-	m := &serviceMonitor{started: time.Now(), stop: make(chan struct{}), done: make(chan struct{})}
+func newServiceMonitor(dataDir string) *serviceMonitor {
+	m := &serviceMonitor{dataDir: dataDir, started: time.Now(), stop: make(chan struct{}), done: make(chan struct{})}
 	m.sample()
 	go func() {
 		defer close(m.done)
@@ -105,10 +121,35 @@ func (m *serviceMonitor) sample() {
 			r.resident = pages * uint64(os.Getpagesize())
 		}
 	}
+	interfaces := readInterfaces()
+	disk := dataVolume(m.dataDir)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.disk = disk
+	r.connections = m.admin.Count()
+	if m.gatewayConnections != nil {
+		r.connections += m.gatewayConnections()
+	}
+	m.sampleNetwork(&r, interfaces)
 	r.requestCounts = m.counts
 	m.appendSample(r)
+}
+
+func (m *serviceMonitor) sampleNetwork(r *processReading, interfaces procfs.NetDev) {
+	diff, valid := networkDelta(m.previous, interfaces)
+	m.previous = interfaces
+	if !valid || len(m.samples) == 0 {
+		return
+	}
+	seconds := r.at.Sub(m.samples[len(m.samples)-1].at).Seconds()
+	if seconds <= 0 {
+		return
+	}
+	m.network.Sent += diff.Sent
+	m.network.Received += diff.Received
+	up, down := float64(diff.Sent)/seconds, float64(diff.Received)/seconds
+	r.upload = &up
+	r.download = &down
 }
 
 func (m *serviceMonitor) appendSample(r processReading) {
@@ -123,12 +164,20 @@ func (m *serviceMonitor) appendSample(r processReading) {
 func (m *serviceMonitor) snapshot() serviceSnapshot {
 	m.mu.Lock()
 	samples := append([]processReading(nil), m.samples...)
+	out := serviceSnapshot{Disk: m.disk, Started: m.started.UTC()}
+	if len(m.previous) > 0 {
+		network := m.network
+		out.Network = &network
+	}
 	m.mu.Unlock()
 	last := samples[len(samples)-1]
-	out := serviceSnapshot{Started: m.started.UTC(), Uptime: int64(last.at.Sub(m.started) / time.Second), Requests: last.requests, Points: make([]servicePoint, 0, monitorHistory)}
+	out.Uptime = int64(last.at.Sub(m.started) / time.Second)
+	out.Requests = last.requests
+	out.Points = make([]servicePoint, 0, monitorHistory)
 	for i := max(0, len(samples)-monitorHistory); i < len(samples); i++ {
 		r := samples[i]
-		p := servicePoint{At: r.at.UTC(), Heap: r.heap, Resident: r.resident, Goroutines: r.goroutines}
+		p := servicePoint{At: r.at.UTC(), Heap: r.heap, Resident: r.resident, Goroutines: r.goroutines,
+			Connections: r.connections, Upload: r.upload, Download: r.download}
 		if i > 0 {
 			prev := samples[i-1]
 			if d := r.at.Sub(prev.at); d > 0 && prev.cpu >= 0 && r.cpu >= prev.cpu {

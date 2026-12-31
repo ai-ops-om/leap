@@ -47,6 +47,9 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		return err
 	}
 	h.app = a.(*App)
+	if srv, ok := ctx.Value(caddyhttp.ServerCtxKey).(*caddyhttp.Server); ok && h.app.Local {
+		h.app.trackConnections(srv)
+	}
 	return nil
 }
 

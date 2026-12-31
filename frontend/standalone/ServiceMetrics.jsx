@@ -62,6 +62,106 @@ function Sparkline({ points, field, color }) {
   );
 }
 
+const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+function bytes(value, perSecond = false) {
+  if (value == null) return "—";
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return (
+    <>
+      {number(value)}{" "}
+      <small>
+        {units[unit]}
+        {perSecond ? "/s" : ""}
+      </small>
+    </>
+  );
+}
+
+function ResourceMetrics({ data, points, latest }) {
+  const disk = data?.disk;
+  const used =
+    disk?.total_bytes > 0 ? (disk.used_bytes / disk.total_bytes) * 100 : null;
+  const links = [
+    ["网络上行", "upload_bytes_per_second", "sent_bytes", "#168d79"],
+    ["网络下行", "download_bytes_per_second", "received_bytes", "#4b78d8"],
+  ];
+  return (
+    <dl className="service-resources">
+      <div title="站点和管理后台已接受、尚未关闭的 TCP 连接，包括空闲长连接。HTTP/3 使用 UDP，不计入此项。">
+        <dt>当前连接数</dt>
+        <dd>
+          <strong>{number(latest?.tcp_connections)}</strong>
+          <Sparkline points={points} field="tcp_connections" color="#8067c3" />
+        </dd>
+        <div className="resource-caption">站点与后台 · TCP</div>
+      </div>
+      {links.map(([label, field, counter, color]) => (
+        <div
+          key={field}
+          title="服务器或容器的非回环网卡合计，累计值从本次服务启动时开始统计。"
+        >
+          <dt>{label}</dt>
+          <dd>
+            <strong>{bytes(latest?.[field], true)}</strong>
+            <Sparkline points={points} field={field} color={color} />
+          </dd>
+          <div className="resource-caption">
+            累计 {bytes(data?.network?.[counter])}
+          </div>
+        </div>
+      ))}
+      <div
+        className="service-disk"
+        title="leap 数据目录所在文件系统。可用空间不包含系统预留空间。"
+      >
+        <dt>
+          磁盘使用率 <span>数据分区</span>
+        </dt>
+        <dd>
+          <strong>
+            {number(used)}
+            {used != null && <small>%</small>}
+          </strong>
+          {used != null && (
+            <div
+              role="meter"
+              aria-label="数据分区使用率"
+              aria-valuenow={Math.round(used)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="service-disk-track"
+            >
+              <i
+                style={{
+                  width: used + "%",
+                  background:
+                    used >= 90 ? "#d25361" : used >= 80 ? "#d38628" : "#168d79",
+                }}
+              />
+            </div>
+          )}
+        </dd>
+        <div className="resource-caption">
+          {disk ? (
+            <>
+              已用 {bytes(disk.used_bytes)} / {bytes(disk.total_bytes)} · 可用{" "}
+              {bytes(disk.available_bytes)}
+            </>
+          ) : data ? (
+            "无法读取分区容量"
+          ) : (
+            "—"
+          )}
+        </div>
+      </div>
+    </dl>
+  );
+}
+
 export default function ServiceMetrics({ model }) {
   const [data, setData] = useState(null),
     [stale, setStale] = useState(false);
@@ -181,8 +281,10 @@ export default function ServiceMetrics({ model }) {
           );
         })}
       </dl>
+      <ResourceMetrics data={data} points={points} latest={latest} />
       <footer>
-        折线显示最近 5 分钟的变化。请求速率、响应耗时和错误数按近 1 分钟统计。
+        折线显示最近 5 分钟的变化。请求速率、响应耗时和错误数按近 1
+        分钟统计。网络流量为服务器或容器的非回环网卡合计。
       </footer>
     </UiCard>
   );

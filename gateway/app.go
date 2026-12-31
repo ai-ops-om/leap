@@ -62,6 +62,8 @@ type App struct {
 	pages           *mappingCache
 	reports         reportDeduper
 	entry           entryAccess
+	trackedServers  sync.Map
+	connections     TCPGauge
 	requests        atomic.Uint64
 	cacheHits       atomic.Uint64
 	cacheMisses     atomic.Uint64
