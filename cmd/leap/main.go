@@ -28,7 +28,7 @@ var version = "dev"
 
 func main() {
 	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "version") {
-		fmt.Println("leep", version)
+		fmt.Println("leap", version)
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "caddy" {
@@ -64,7 +64,7 @@ func main() {
 	if host, port, err := net.SplitHostPort(address); err == nil && (host == "" || host == "0.0.0.0" || host == "::") {
 		address = "服务器IP:" + port
 	}
-	fmt.Printf("\nleep %s 站点跳转已启动\n管理页面：http://%s\n", version, address)
+	fmt.Printf("\nleap %s 站点跳转已启动\n管理页面：http://%s\n", version, address)
 	if code != "" {
 		fmt.Printf("首次使用初始化码：%s\n打开页面确认服务器 IP 并设置管理员密码，再从总览查看接入进度。\n", code)
 	}

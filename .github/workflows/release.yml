@@ -1,4 +1,4 @@
-name: leep binaries
+name: leap binaries
 
 on:
   pull_request:
@@ -56,7 +56,7 @@ jobs:
           go vet ./...
           cd dist
           sha256sum -c SHA256SUMS
-          test "$(./leap-linux-amd64 --version)" = "leep $VERSION"
+          test "$(./leap-linux-amd64 --version)" = "leap $VERSION"
           file leap-linux-arm64 | grep -F 'ARM aarch64'
           ./leap-linux-amd64 --data-dir "$RUNNER_TEMP/leap" --listen 127.0.0.1:18080 \
             --http-port 18081 --https-port 18443 --http-only >"$RUNNER_TEMP/leap.log" 2>&1 &
@@ -96,6 +96,6 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "leep $GITHUB_REF_NAME" --generate-notes \
+            --verify-tag --title "leap $GITHUB_REF_NAME" --generate-notes \
             --notes "Linux x86_64 下载 leap-linux-amd64，ARM64 下载 leap-linux-arm64。下载后执行 chmod +x 赋予运行权限。安装和校验步骤见 [README](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md)。" \
             leap-linux-amd64 leap-linux-arm64 SHA256SUMS

@@ -107,8 +107,8 @@ function Login({ setup, onLogin }) {
         className={setup ? "auth-card local-install" : "auth-card"}
         header={
           <div className="auth-brand">
-            <img src="/favicon.svg?leep" width={28} height={28} alt="" />
-            <strong>leep</strong>
+            <img src="/favicon.svg?leap" width={28} height={28} alt="" />
+            <strong>leap</strong>
           </div>
         }
       >
@@ -218,9 +218,9 @@ function TopBar({ view, logout }) {
       <C.TopNavigation>
         <div className="console-global-bar">
           <div className="console-global-brand">
-            <C.Link href="#overview" ariaLabel="leep 总览">
-              <img src="/favicon.svg?leep" width={28} height={28} alt="" />
-              <strong>leep</strong>
+            <C.Link href="#overview" ariaLabel="leap 总览">
+              <img src="/favicon.svg?leap" width={28} height={28} alt="" />
+              <strong>leap</strong>
             </C.Link>
           </div>
           <div className="console-global-tools">
