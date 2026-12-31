@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -19,7 +20,17 @@ func (s *Server) adminEntry(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		entry := s.sec.Entry
+		cfg := s.options.adminConfig(s.store.state)
+		// Old keep-alive connections can remain open after the listener changes.
+		denied := s.store.state.AdminHTTPS.LocalOnly && !loopbackPeer(r)
+		if cfg.Stealth && !loopbackPeer(r) && !slices.Contains(strings.Fields(cfg.AllowedIPs), s.clientIP(r)) {
+			denied = true
+		}
 		s.mu.Unlock()
+		if denied {
+			s.logs.denied.Add(1)
+			panic(http.ErrAbortHandler)
+		}
 		if entry == "" {
 			next.ServeHTTP(w, r)
 			return

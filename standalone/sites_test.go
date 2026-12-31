@@ -18,25 +18,25 @@ func TestZoneEnforcementBeforeAnySiteOrDNSChanges(t *testing.T) {
 	cookie, csrf := setup(t, s, code)
 	dns := &fakeDNS{zones: []Zone{{ID: "one", Name: "example.com"}, {ID: "two", Name: "other.net"}, {ID: "child", Name: "delegated.example.com"}}}
 	s.factory = func(a Account) DNS { return dns }
-	_, account := call(t, s, "POST", "/api/accounts", map[string]string{"name": "test", "provider": "cloudflare", "token": "test-only"}, cookie, csrf)
+	_, account := verifiedCall(t, s, "POST", "/api/accounts", map[string]string{"name": "test", "provider": "cloudflare", "token": "test-only"}, cookie, csrf)
 	id := account["account"].(map[string]any)["id"]
-	call(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.1"}, cookie, csrf)
+	verifiedCall(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.1"}, cookie, csrf)
 	input := map[string]any{"domain": "go.example.com", "targets": []string{"one.example.org", "two.example.org"}, "zone": Zone{ID: "one", Name: "forged.invalid"}, "account_id": id, "enabled": true}
 	for _, domain := range []string{"a.b.example.com", "notexample.com", "outside.test", "www.other.net", "*.example.com", "delegated.example.com", "go.delegated.example.com", "example.com.other.net"} {
 		input["domain"] = domain
-		w, _ := call(t, s, "POST", "/api/sites", input, cookie, csrf)
+		w, _ := verifiedCall(t, s, "POST", "/api/sites", input, cookie, csrf)
 		if w.Code != 400 || len(s.store.state.Sites) != 0 || len(dns.writes) != 0 {
 			t.Fatalf("unmanaged domain accepted: %s", domain)
 		}
 	}
 	input["domain"] = "example.com"
 	input["manual"] = true
-	w, _ := call(t, s, "POST", "/api/sites", input, cookie, csrf)
+	w, _ := verifiedCall(t, s, "POST", "/api/sites", input, cookie, csrf)
 	if w.Code != 400 {
 		t.Fatal("accepted manual bypass")
 	}
 	delete(input, "manual")
-	w, _ = call(t, s, "POST", "/api/sites", input, cookie, csrf)
+	w, _ = verifiedCall(t, s, "POST", "/api/sites", input, cookie, csrf)
 	if w.Code != 200 || len(dns.writes) != 1 {
 		t.Fatal(w.Body.String())
 	}
@@ -45,16 +45,16 @@ func TestZoneEnforcementBeforeAnySiteOrDNSChanges(t *testing.T) {
 		t.Fatal("mapping missing")
 	}
 	input["targets"] = []string{"two.example.org", "third.example.org"}
-	w, _ = call(t, s, "POST", "/api/sites", input, cookie, csrf)
+	w, _ = verifiedCall(t, s, "POST", "/api/sites", input, cookie, csrf)
 	if w.Code != 200 || len(s.store.state.Sites[0].Targets) != 3 || len(dns.writes) != 1 {
 		t.Fatal("duplicate domain merge changed DNS")
 	}
 	dns.zones = nil
-	w, _ = call(t, s, "POST", "/api/sites", input, cookie, csrf)
+	w, _ = verifiedCall(t, s, "POST", "/api/sites", input, cookie, csrf)
 	if w.Code != 400 {
 		t.Fatal("revoked zone allowed append")
 	}
-	w, _ = call(t, s, "POST", "/api/sites/"+v.ID+"/sync", nil, cookie, csrf)
+	w, _ = verifiedCall(t, s, "POST", "/api/sites/"+v.ID+"/sync", nil, cookie, csrf)
 	if w.Code != 409 {
 		t.Fatal("revoked zone allowed resync")
 	}
@@ -75,7 +75,7 @@ func TestDeleteRevalidatesManagedDNSAndRetries(t *testing.T) {
 	}
 	original := []record{{ID: "ipv4", Name: site.Domain, Type: "A", Value: "203.0.113.5"}, {ID: "ipv6", Name: site.Domain, Type: "AAAA", Value: "2001:db8::1"}, {ID: "txt", Name: site.Domain, Type: "TXT", Value: "keep"}, {ID: "other", Type: "A", Name: "other.example.com", Value: "203.0.113.5"}}
 	remove := func() int {
-		w, _ := call(t, s, "POST", "/api/batch", map[string]any{"ids": []string{"id"}, "action": "delete"}, cookie, csrf)
+		w, _ := verifiedCall(t, s, "POST", "/api/batch", map[string]any{"ids": []string{"id"}, "action": "delete"}, cookie, csrf)
 		return w.Code
 	}
 	for _, change := range []func(*record){func(r *record) { r.ID = "replacement" }, func(r *record) { r.Value = "2001:db8::2" }, func(r *record) { r.Line = "custom" }, func(r *record) { r.Proxied = true }, func(r *record) { r.Name = "changed.example.com" }} {
@@ -107,17 +107,17 @@ func TestCleanupRequiresFreshExplicitLegacyRecordIDs(t *testing.T) {
 	if err := s.store.save(next); err != nil {
 		t.Fatal(err)
 	}
-	w, preview := call(t, s, "POST", "/api/accounts/acct/cleanup", map[string]string{"domain": "old.example.com"}, cookie, csrf)
+	w, preview := verifiedCall(t, s, "POST", "/api/accounts/acct/cleanup", map[string]string{"domain": "old.example.com"}, cookie, csrf)
 	if w.Code != 200 || len(dns.records) != 1 {
 		t.Fatal("preview changed record")
 	}
 	dns.records[0].ID = "other"
-	w, _ = call(t, s, "POST", "/api/accounts/acct/cleanup", preview, cookie, csrf)
+	w, _ = verifiedCall(t, s, "POST", "/api/accounts/acct/cleanup", preview, cookie, csrf)
 	if w.Code != 409 || len(dns.records) != 1 {
 		t.Fatal("stale confirmation accepted")
 	}
 	dns.records[0].ID = "r"
-	w, _ = call(t, s, "POST", "/api/accounts/acct/cleanup", preview, cookie, csrf)
+	w, _ = verifiedCall(t, s, "POST", "/api/accounts/acct/cleanup", preview, cookie, csrf)
 	if w.Code != 200 || len(dns.records) != 0 {
 		t.Fatal("explicit cleanup failed")
 	}
@@ -180,19 +180,19 @@ func TestLegacySiteDeletionConfirmsRecordsWithoutRewriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := map[string]any{"action": "preview-delete", "ids": []string{"legacy"}}
-	w, observed := call(t, s, "POST", "/api/batch", input, cookie, csrf)
+	w, observed := verifiedCall(t, s, "POST", "/api/batch", input, cookie, csrf)
 	if w.Code != 200 || len(dns.records) != 1 || len(dns.writes) != 0 {
 		t.Fatal("preview changed DNS", w.Body.String())
 	}
 	input["action"] = "delete"
 	input["confirmed"] = observed
 	dns.records[0].ID = "new"
-	w, _ = call(t, s, "POST", "/api/batch", input, cookie, csrf)
+	w, _ = verifiedCall(t, s, "POST", "/api/batch", input, cookie, csrf)
 	if w.Code != 409 || len(dns.records) != 1 || len(s.store.state.Sites) != 1 {
 		t.Fatal("deleted replaced record")
 	}
 	dns.records[0].ID = "r"
-	w, _ = call(t, s, "POST", "/api/batch", input, cookie, csrf)
+	w, _ = verifiedCall(t, s, "POST", "/api/batch", input, cookie, csrf)
 	if w.Code != 200 || len(dns.records) != 0 || len(s.store.state.Sites) != 0 || len(dns.writes) != 0 {
 		t.Fatal("legacy cleanup incorrect", w.Body.String())
 	}
@@ -213,7 +213,7 @@ func TestLocalGroupAndFallbackBackup(t *testing.T) {
 	if err := s.store.save(next); err != nil {
 		t.Fatal(err)
 	}
-	if w, _ = call(t, s, "DELETE", "/api/sites/two", nil, owner, csrf); w.Code != 409 {
+	if w, _ = verifiedCall(t, s, "DELETE", "/api/sites/two", nil, owner, csrf); w.Code != 409 {
 		t.Fatal("removed fallback source")
 	}
 	raw, err := s.exportBackup("a-test-backup-password")

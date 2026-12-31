@@ -178,6 +178,7 @@ func (s *Server) deleteSites(ctx context.Context, selected map[string]bool, conf
 // explicit confirmation of the observed IDs. Never sweep an entire zone.
 func (s *Server) legacyCleanup(w http.ResponseWriter, r *http.Request, a Account) {
 	var in struct {
+		credentials
 		Domain  string       `json:"domain"`
 		Records []dnsBinding `json:"records"`
 		ZoneID  string       `json:"zone_id"`
@@ -189,6 +190,9 @@ func (s *Server) legacyCleanup(w http.ResponseWriter, r *http.Request, a Account
 	name, err := normalizeDomain(in.Domain)
 	if err != nil {
 		writeError(w, 400, err.Error())
+		return
+	}
+	if len(in.Records) > 0 && !s.confirmMutation(w, r, in.credentials, "清理遗留解析 "+name) {
 		return
 	}
 	if name == s.adminDomain() || slices.ContainsFunc(s.store.state.Sites, func(v Site) bool { return v.Domain == name }) {

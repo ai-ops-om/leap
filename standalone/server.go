@@ -31,6 +31,7 @@ import (
 var assets embed.FS
 
 type session struct {
+	HTTPSDomain string
 	device
 	CSRF    string
 	Pending *enrollment
@@ -42,6 +43,7 @@ type loginAttempt struct {
 }
 
 type Server struct {
+	listener      *adminListener
 	sec           securityState
 	lastAlert     uint64
 	unread        int
@@ -126,7 +128,9 @@ func New(o Options) (*Server, string, error) {
 			}
 		}
 	}
-	server.logs = &localLogs{key: randomID(16), certs: &server.certs}
+	server.options.proxyKey = randomID(32)
+	server.options.logKey = randomID(16)
+	server.logs = &localLogs{key: server.options.logKey, certs: &server.certs}
 	if err = server.logs.startHistory(s.db); err != nil {
 		s.db.Close()
 		return nil, "", fmt.Errorf("读取本机请求日志失败：%w", err)
@@ -265,6 +269,9 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) session {
 	}
 	token := randomID(32)
 	v := session{CSRF: randomID(24), device: device{ID: randomID(16), IP: s.clientIP(r), Name: deviceName(r.UserAgent()), Login: now.UTC(), LastSeen: now.UTC(), Until: now.Add(12 * time.Hour).UTC()}}
+	if s.throughHTTPS(r) {
+		v.HTTPSDomain = s.adminDomain()
+	}
 	s.sessions[token] = v
 	secure := r.TLS != nil || (s.adminDomain() != "" && strings.EqualFold(strings.Split(r.Host, ":")[0], s.adminDomain()))
 	http.SetCookie(w, &http.Cookie{Name: "gateway_session", Value: token, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 12 * 3600})
@@ -429,7 +436,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case path == "/api/security/heartbeat" && r.Method == "GET":
-		writeJSON(w, 200, map[string]any{"unread": s.unread})
+		writeJSON(w, 200, map[string]any{"unread": s.unread, "denied": s.logs.denied.Load()})
 	case path == "/api/security" && r.Method == "GET":
 		writeJSON(w, 200, map[string]any{"enabled": s.sec.Secret != "", "remaining": len(s.sec.Recovery), "devices": s.devices(current), "unread": s.unread, "last_alert": s.lastAlert, "delivery": s.deliveryInfo()})
 	case path == "/api/security/audit" && r.Method == "GET":
@@ -449,10 +456,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.factorAPI(w, r, strings.TrimPrefix(path, "/api/security/"), current)
 	case path == "/api/update" && r.Method == "POST":
 		var input struct {
+			credentials
 			Version string `json:"version"`
 		}
 		if err := decode(w, r, &input); err != nil {
 			writeError(w, 400, err.Error())
+			return
+		}
+		if !s.confirmMutation(w, r, input.credentials, "更新 Leap 版本") {
 			return
 		}
 		if releaseTag.MatchString(input.Version) {
@@ -491,6 +502,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"revision": revision, "mfa": mfa, "settings": value.Settings, "admin_https": info, "accounts": accounts, "sites": value.Sites, "groups": value.Groups, "http_only": s.options.HTTPOnly, "http_port": s.options.HTTPPort, "https_port": s.options.HTTPSPort})
 	case path == "/api/discover" && r.Method == "POST":
 		s.discoverAPI(w, r)
+	case path == "/api/admin-access" && r.Method == http.MethodPut:
+		s.setProtection(w, r, current)
 	case path == "/api/admin-entry" && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		s.setEntry(w, r, current)
 	case path == "/api/admin-https" && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
@@ -517,12 +530,18 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]any{"domain": domain, "expires": expires})
 	case path == "/api/settings" && r.Method == "PUT":
-		var input Settings
-		if err := decode(w, r, &input); err != nil {
+		var in struct {
+			Settings
+			credentials
+		}
+		if err := decode(w, r, &in); err != nil {
 			writeError(w, 400, err.Error())
 			return
 		}
-		input, err := validateSettings(input)
+		if !s.confirmMutation(w, r, in.credentials, "修改服务器公网 IP") {
+			return
+		}
+		input, err := validateSettings(in.Settings)
 		if err != nil {
 			writeError(w, 400, err.Error())
 			return

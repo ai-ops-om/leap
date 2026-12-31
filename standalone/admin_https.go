@@ -16,6 +16,8 @@ import (
 
 // This address belongs to this installation, even when restoring a backup.
 type adminHTTPS struct {
+	Stealth    bool   `json:"stealth"`
+	LocalOnly  bool   `json:"local_only"`
 	Domain     string `json:"domain"`
 	AccountID  string `json:"account_id,omitempty"`
 	ZoneID     string `json:"zone_id,omitempty"`
@@ -24,7 +26,10 @@ type adminHTTPS struct {
 
 func (o Options) adminConfig(v state) adminHTTPS {
 	if o.AdminDomain != "" {
-		return adminHTTPS{Domain: o.AdminDomain}
+		if v.AdminHTTPS.Domain == o.AdminDomain {
+			return v.AdminHTTPS
+		}
+		return adminHTTPS{Domain: o.AdminDomain, LocalOnly: v.AdminHTTPS.LocalOnly}
 	}
 	if o.HTTPOnly {
 		return adminHTTPS{}
@@ -45,7 +50,9 @@ func (s *Server) adminInfo(r *http.Request) map[string]any {
 			url += ":" + strconv.Itoa(s.options.HTTPSPort)
 		}
 	}
-	return map[string]any{"config": cfg, "url": url, "client_ip": s.clientIP(r), "managed_by_cli": s.options.AdminDomain != ""}
+	current, ok := s.current(r)
+	_, port, _ := net.SplitHostPort(s.options.AdminListen)
+	return map[string]any{"config": cfg, "https_login": ok && s.throughHTTPS(r) && current.HTTPSDomain == cfg.Domain, "port": port, "fixed_local": onlyLoopback(s.options.AdminListen), "denied": s.logs.denied.Load(), "url": url, "client_ip": s.clientIP(r), "managed_by_cli": s.options.AdminDomain != ""}
 }
 
 func adminIPs(raw, current string, public bool) (string, error) {
@@ -97,12 +104,24 @@ func (s *Server) setAdminHTTPS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
+		if next.AdminHTTPS.LocalOnly {
+			writeError(w, 409, "请先恢复 IP 管理端口并确认可以登录，再停用后台域名")
+			return
+		}
 		auditObject(w, next.AdminHTTPS.Domain, 0)
 		next.AdminHTTPS = adminHTTPS{}
 	} else {
 		allowed, err := adminIPs(in.AllowedIPs, s.clientIP(r), in.Public)
 		if err != nil {
 			writeError(w, 400, err.Error())
+			return
+		}
+		if next.AdminHTTPS.LocalOnly && in.Domain != next.AdminHTTPS.Domain {
+			writeError(w, 409, "更换域名前，请先恢复 IP 管理端口并确认可以登录")
+			return
+		}
+		if next.AdminHTTPS.Stealth && allowed == "" {
+			writeError(w, 409, "请先停用隐身模式，再取消 IP 限制")
 			return
 		}
 		settings, err := validateSettings(next.Settings)
@@ -148,7 +167,7 @@ func (s *Server) setAdminHTTPS(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 502, err.Error())
 			return
 		}
-		next.AdminHTTPS = adminHTTPS{Domain: domain, AccountID: a.ID, ZoneID: zone.ID, AllowedIPs: allowed}
+		next.AdminHTTPS = adminHTTPS{LocalOnly: next.AdminHTTPS.LocalOnly, Stealth: next.AdminHTTPS.Stealth, Domain: domain, AccountID: a.ID, ZoneID: zone.ID, AllowedIPs: allowed}
 	}
 	if err := s.commit(next); err != nil {
 		writeError(w, 500, err.Error()+"。已创建的 DNS 记录会保留")

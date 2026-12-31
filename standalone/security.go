@@ -353,3 +353,27 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, current session)
 	}
 	writeJSON(w, 200, map[string]int{"count": n})
 }
+
+// The credentials accompany exactly one mutation. No elevated session or
+// reusable client-side approval is issued. Missing credentials only request
+// a prompt; a bad password/OTP still counts against the normal rate limit.
+func (s *Server) confirmMutation(w http.ResponseWriter, r *http.Request, c credentials, action string) bool {
+	if c.Password == "" {
+		writeJSON(w, http.StatusPreconditionRequired, map[string]any{
+			"error": "此操作需要重新验证管理员身份", "action": action, "mfa": s.sec.Secret != "",
+		})
+		return false
+	}
+	return s.reauth(w, r, c)
+}
+
+func (s *Server) confirmOnly(w http.ResponseWriter, r *http.Request, action string) bool {
+	var c credentials
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decode(w, r, &c); err != nil {
+			writeError(w, 400, err.Error())
+			return false
+		}
+	}
+	return s.confirmMutation(w, r, c, action)
+}

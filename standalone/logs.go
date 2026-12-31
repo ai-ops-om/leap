@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/caddyserver/caddy/v2"
@@ -68,6 +69,7 @@ func (r *logRing) after(id uint64) []logEntry {
 }
 
 type localLogs struct {
+	denied            atomic.Uint64
 	monitor           *serviceMonitor
 	certs             *certificateCache
 	key               string

@@ -42,11 +42,11 @@ func TestLocalGatewayRoutesAfterSyncAndRemovesDisabledHost(t *testing.T) {
 	cookie, csrf := setup(t, s, code)
 	driver := &fakeDNS{zones: []Zone{{ID: "zone", Name: "example.com"}}}
 	s.factory = func(a Account) DNS { return driver }
-	w, account := call(t, s, "POST", "/api/accounts", map[string]string{"name": "Test", "provider": "cloudflare", "token": "test-only"}, cookie, csrf)
+	w, account := verifiedCall(t, s, "POST", "/api/accounts", map[string]string{"name": "Test", "provider": "cloudflare", "token": "test-only"}, cookie, csrf)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	w, _ = call(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.10"}, cookie, csrf)
+	w, _ = verifiedCall(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.10"}, cookie, csrf)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
@@ -69,7 +69,7 @@ func TestLocalGatewayRoutesAfterSyncAndRemovesDisabledHost(t *testing.T) {
 	}
 	check("go.example.com", 404)
 	body := map[string]any{"domain": "go.example.com", "target": target, "account_id": account["account"].(map[string]any)["id"], "zone": Zone{ID: "zone", Name: "example.com"}, "enabled": true, "code": 302}
-	w, site := call(t, s, "POST", "/api/sites", body, cookie, csrf)
+	w, site := verifiedCall(t, s, "POST", "/api/sites", body, cookie, csrf)
 	if w.Code != 200 || site["dns_status"] != "ready" {
 		t.Fatal(w.Body.String())
 	}
@@ -93,7 +93,7 @@ func TestLocalGatewayRoutesAfterSyncAndRemovesDisabledHost(t *testing.T) {
 		t.Fatalf("gateway request count: %d", n)
 	}
 	body["enabled"] = false
-	w, _ = call(t, s, "PUT", "/api/sites/"+site["id"].(string), body, cookie, csrf)
+	w, _ = verifiedCall(t, s, "PUT", "/api/sites/"+site["id"].(string), body, cookie, csrf)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}

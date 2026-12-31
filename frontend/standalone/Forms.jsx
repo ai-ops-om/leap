@@ -64,6 +64,7 @@ export function Popup({
   busy,
   submit,
   label = "保存",
+  submitID = "save-dialog",
   children,
   width = 520,
   icon = "pen",
@@ -87,7 +88,7 @@ export function Popup({
           </UiButton>
           {submit && (
             <UiButton
-              id="save-dialog"
+              id={submitID}
               type="primary"
               loading={busy}
               onClick={submit}

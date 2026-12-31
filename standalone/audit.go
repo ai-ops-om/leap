@@ -63,6 +63,8 @@ func auditAction(r *http.Request) string {
 		return "恢复备份"
 	case "/api/password":
 		return "修改登录密码"
+	case "/api/admin-access":
+		return "修改后台访问保护"
 	case "/api/admin-entry":
 		if r.Method == http.MethodDelete {
 			return "停用安全入口"
@@ -151,6 +153,9 @@ func (s *Server) startAudit(w http.ResponseWriter, r *http.Request, authenticate
 
 func (s *Server) finishAudit(w *auditedResponse) {
 	e := w.entry
+	if w.status == http.StatusPreconditionRequired {
+		return
+	}
 	if w.status == 429 {
 		return
 	} // a single threshold alert covers throttled attempts

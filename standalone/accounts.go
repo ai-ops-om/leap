@@ -22,6 +22,7 @@ func (s *Server) account(id string) (Account, error) {
 
 func (s *Server) saveAccount(w http.ResponseWriter, r *http.Request, id string) {
 	var input struct {
+		credentials
 		Name        string            `json:"name"`
 		Provider    string            `json:"provider"`
 		Token       string            `json:"token"`
@@ -35,6 +36,9 @@ func (s *Server) saveAccount(w http.ResponseWriter, r *http.Request, id string) 
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || len(input.Name) > 100 || !knownProvider(input.Provider) {
 		writeError(w, 400, "请选择服务商并填写账号备注")
+		return
+	}
+	if !s.confirmMutation(w, r, input.credentials, "保存 DNS 账号 "+input.Name) {
 		return
 	}
 	if id == "" && len(s.store.state.Accounts) >= 50 {
@@ -144,6 +148,9 @@ func (s *Server) accountAPI(w http.ResponseWriter, r *http.Request, path string)
 		return
 	}
 	if r.Method == "DELETE" {
+		if !s.confirmOnly(w, r, "删除 DNS 账号 "+a.Name) {
+			return
+		}
 		for _, site := range s.store.state.Sites {
 			if site.AccountID == id {
 				writeError(w, 409, "此账号仍有站点使用，请先删除或更换站点账号")

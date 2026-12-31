@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { UiButton, UiCard, UiMessage, UiSwitch, UiAlert } from "../src/ui";
 import { Field, Pick, Popup, useTask } from "./Forms";
-import { AuthFields } from "./Security";
+import { AuthFields, useSecurityData } from "./Security";
 import { address, api, providerName, dateLabel } from "./api";
 
 const currentPath = () => location.pathname.replace(/\/$/, "");
@@ -151,7 +151,7 @@ function DomainForm({ model, reload }) {
               <UiButton onClick={verify} loading={checking}>
                 检查 HTTPS
               </UiButton>
-              {!locked && (
+              {!locked && !cfg.local_only && (
                 <UiButton onClick={() => setAction("remove")}>
                   停用域名
                 </UiButton>
@@ -160,7 +160,7 @@ function DomainForm({ model, reload }) {
           </div>
           <p className="ao-muted" role="status">
             {check ||
-              "首次申请证书需要一些时间。确认新地址可以登录后，建议在安全组关闭公网管理端口。"}
+              "首次申请证书需要一些时间。确认可以登录后，可在下方关闭公网管理端口。"}
           </p>
         </div>
       )}
@@ -198,13 +198,14 @@ function DomainForm({ model, reload }) {
               filterable
               value={zoneID}
               change={setZoneID}
-              disabled={pending}
+              disabled={pending || cfg.local_only}
               placeholder={pending ? "正在读取域名…" : "请选择主域名"}
               options={zones.map((z) => [z.id, z.name])}
             />
             <Field
               label="子域名前缀"
               id="admin-prefix"
+              disabled={cfg.local_only}
               value={prefix}
               change={setPrefix}
               placeholder="例如 admin"
@@ -228,6 +229,7 @@ function DomainForm({ model, reload }) {
           <div className="delivery-switch">
             <UiSwitch
               aria-label="限制后台访问 IP"
+              disabled={cfg.stealth}
               modelValue={!allowAll}
               onUpdateModelValue={(v) => setAll(!v)}
             />
@@ -368,6 +370,144 @@ function EntryForm({ model }) {
   );
 }
 
+function Protection({ model, reload }) {
+  const {
+    config: cfg,
+    url,
+    client_ip,
+    port,
+    https_login,
+    fixed_local,
+    denied,
+    managed_by_cli,
+  } = model.admin_https;
+  const { data: heartbeat } = useSecurityData("security/heartbeat", 10000);
+  const [stealth, setStealth] = useState(cfg.stealth);
+  const [local, setLocal] = useState(cfg.local_only);
+  const [ips, setIPs] = useState(
+    cfg.allowed_ips?.replaceAll(" ", ", ") || client_ip,
+  );
+  const [confirm, setConfirm] = useState(false);
+  const changed =
+    stealth !== cfg.stealth ||
+    local !== cfg.local_only ||
+    (managed_by_cli &&
+      stealth &&
+      ips !== cfg.allowed_ips.replaceAll(" ", ", "));
+  const canHide = !!url && (managed_by_cli || !!cfg.allowed_ips);
+  const save = async (auth) => {
+    await api("admin-access", "PUT", {
+      ...auth,
+      domain: cfg.domain,
+      stealth,
+      local_only: local,
+      allowed_ips: managed_by_cli ? ips : "",
+    });
+    setConfirm(false);
+    await reload();
+    UiMessage.success("后台访问保护已更新");
+  };
+  return (
+    <UiCard header="后台访问保护">
+      <div className="security-row access-row">
+        <div className="delivery-switches">
+          <div className="delivery-switch">
+            <UiSwitch
+              aria-label="后台隐身模式"
+              modelValue={stealth}
+              disabled={!canHide}
+              onUpdateModelValue={setStealth}
+            />
+            <strong>后台隐身模式</strong>
+          </div>
+          <div className="delivery-switch">
+            <UiSwitch
+              aria-label="关闭公网管理端口"
+              modelValue={local || fixed_local}
+              disabled={fixed_local || !url || !https_login}
+              onUpdateModelValue={setLocal}
+            />
+            <strong>关闭公网管理端口（{port}）</strong>
+          </div>
+        </div>
+        <span className="ao-muted">
+          本次启动已拦截 {heartbeat?.denied ?? denied} 次
+        </span>
+      </div>
+      {!url ? (
+        <p className="ao-muted">请先在上方配置后台 HTTPS，并通过新地址登录。</p>
+      ) : (
+        <>
+          {managed_by_cli && stealth && (
+            <Field
+              label="允许访问的 IP"
+              value={ips}
+              change={setIPs}
+              help={"请保留当前登录 IP " + client_ip + "，多个 IP 用逗号分隔。"}
+            />
+          )}
+          <p className="ao-muted">
+            {canHide
+              ? "隐身模式会断开非白名单 IP 对后台域名和管理端口的请求，公开站点照常访问。"
+              : "请先在上方开启并保存 IP 限制，再启用隐身模式。"}
+          </p>
+          <p className="ao-muted">
+            {fixed_local ? (
+              "启动参数已限制管理端口仅在本机监听。"
+            ) : !https_login ? (
+              <>
+                请通过{" "}
+                <a
+                  href={url + location.pathname}
+                  className="security-summary-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  HTTPS 后台
+                </a>{" "}
+                登录后，再关闭公网管理端口。
+              </>
+            ) : (
+              "关闭后仅本机可连接管理端口，后台域名继续可用。更换或停用域名前，请先恢复管理端口。"
+            )}
+          </p>
+          <div className="ao-actions access-actions">
+            <UiButton
+              type="primary"
+              id="save-protection"
+              disabled={!changed}
+              onClick={() => setConfirm(true)}
+            >
+              保存访问保护
+            </UiButton>
+          </div>
+        </>
+      )}
+      {confirm && (
+        <Confirmation
+          title="确认后台访问保护"
+          close={() => setConfirm(false)}
+          mfa={model.mfa}
+          onSave={save}
+        >
+          <p>
+            {stealth
+              ? "仅白名单 IP 能访问后台，白名单外的请求将直接断开。"
+              : "隐身模式关闭，沿用原来的访问规则。"}
+          </p>
+          {!fixed_local && (
+            <p>
+              {local
+                ? "管理端口将仅在 127.0.0.1 监听。请保存下方登录地址。"
+                : "管理端口将按启动参数监听，请在安全组限制访问来源。"}
+            </p>
+          )}
+          <strong className="access-url">{url + location.pathname}</strong>
+        </Confirmation>
+      )}
+    </UiCard>
+  );
+}
 export default function AdminAccess(props) {
   return (
     <>
@@ -378,7 +518,11 @@ export default function AdminAccess(props) {
           title="当前使用 HTTP，请在可信网络操作，确保管理端口仅允许你的 IP 访问。"
         />
       )}
-      <DomainForm {...props} />
+      <DomainForm key={props.model.admin_https.config.domain} {...props} />
+      <Protection
+        key={JSON.stringify(props.model.admin_https.config)}
+        {...props}
+      />
       <EntryForm {...props} />
     </>
   );

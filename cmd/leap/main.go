@@ -47,7 +47,15 @@ func main() {
 	flags.BoolVar(&o.HTTPOnly, "http-only", false, "仅限本地预览：关闭站点 HTTPS")
 	showEntry := flags.Bool("show-entry", false, "离线查看本机后台安全入口路径（需先停止服务）")
 	compact := flags.Bool("compact", false, "离线检查并压缩数据库，请先停止服务")
+	restorePort := flags.Bool("restore-admin-port", false, "离线恢复管理端口并停用隐身模式（需先停止服务）")
 	_ = flags.Parse(os.Args[1:])
+	if *restorePort {
+		if err := standalone.RestoreAdminPort(o.DataDir); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("已恢复启动参数指定的监听地址，请确认安全组限制后启动服务")
+		return
+	}
 	if *compact {
 		if err := standalone.CompactDatabase(o.DataDir); err != nil {
 			log.Fatal(err)
@@ -68,7 +76,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer console.Close()
-	listener, err := net.Listen("tcp", o.AdminListen)
+	listener, err := console.ListenAdmin()
 	if err != nil {
 		log.Fatalf("管理端口无法启动，请确认 %s 未被占用：%v", o.AdminListen, err)
 	}
@@ -77,7 +85,7 @@ func main() {
 		log.Fatalf("Caddy 启动失败，请检查站点端口：%v", err)
 	}
 	defer caddy.Stop()
-	address := o.AdminListen
+	address, domain := console.AdminEndpoints()
 	if host, port, err := net.SplitHostPort(address); err == nil && (host == "" || host == "0.0.0.0" || host == "::") {
 		address = "服务器IP:" + port
 	}
@@ -85,8 +93,8 @@ func main() {
 	if code != "" {
 		fmt.Printf("首次使用初始化码：%s\n打开页面确认服务器 IP 并设置管理员密码。\n", code)
 	}
-	if o.AdminDomain != "" {
-		fmt.Printf("HTTPS 后台：https://%s（域名解析和证书就绪后可用）\n", o.AdminDomain)
+	if domain != "" {
+		fmt.Printf("HTTPS 后台：https://%s（域名解析和证书就绪后可用）\n", domain)
 	} else {
 		fmt.Println("首次设置建议在可信网络完成。公网使用请通过 --admin-domain 启用 HTTPS 后台。")
 	}

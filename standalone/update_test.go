@@ -50,26 +50,26 @@ func TestOnlineUpdate(t *testing.T) {
 		}
 	}
 	req := map[string]string{"version": "v0.1.3"}
-	if w, _ := call(t, s, "POST", "/api/update", req, cookie, csrf); w.Code != 409 {
+	if w, _ := verifiedCall(t, s, "POST", "/api/update", req, cookie, csrf); w.Code != 409 {
 		t.Fatal("unmanaged host accepted update")
 	}
 	u.dir = t.TempDir()
 	u.statusFile = filepath.Join(t.TempDir(), "status")
-	if w, _ := call(t, s, "POST", "/api/update", req, cookie, ""); w.Code != 403 {
+	if w, _ := verifiedCall(t, s, "POST", "/api/update", req, cookie, ""); w.Code != 403 {
 		t.Fatal("missing csrf")
 	}
 	for _, bad := range []string{"v1.0.0", "v0.1.0", "../../test", "v0.1.3;id"} {
-		if w, _ := call(t, s, "POST", "/api/update", map[string]string{"version": bad}, cookie, csrf); w.Code != 409 {
+		if w, _ := verifiedCall(t, s, "POST", "/api/update", map[string]string{"version": bad}, cookie, csrf); w.Code != 409 {
 			t.Fatal("invalid update accepted")
 		}
 	}
-	if w, _ := call(t, s, "POST", "/api/update", req, cookie, csrf); w.Code != 202 {
+	if w, _ := verifiedCall(t, s, "POST", "/api/update", req, cookie, csrf); w.Code != 202 {
 		t.Fatal(w.Body.String())
 	}
 	if info := u.info(); info.Phase != "queued" || info.Target != "v0.1.3" {
 		t.Fatal(info)
 	}
-	if w, _ := call(t, s, "POST", "/api/update", req, cookie, csrf); w.Code != 409 {
+	if w, _ := verifiedCall(t, s, "POST", "/api/update", req, cookie, csrf); w.Code != 409 {
 		t.Fatal("duplicate request")
 	}
 	if err := os.WriteFile(u.statusFile, []byte("downloading v0.1.3"), 0644); err != nil {

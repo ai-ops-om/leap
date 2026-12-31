@@ -87,7 +87,7 @@ func TestAdminDomainSettings(t *testing.T) {
 	s.options.HTTPOnly = false
 	dns := &fakeDNS{zones: []Zone{{"owner", "example.org"}}}
 	s.factory = func(Account) DNS { return dns }
-	w, acct := call(t, s, "POST", "/api/accounts", map[string]string{"name": "test", "provider": "cloudflare", "token": "fake"}, cookie, csrf)
+	w, acct := verifiedCall(t, s, "POST", "/api/accounts", map[string]string{"name": "test", "provider": "cloudflare", "token": "fake"}, cookie, csrf)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}

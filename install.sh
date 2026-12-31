@@ -286,12 +286,8 @@ main() {
   fetch_verified
   install_updater
 
-  if [[ $previous == yes ]]; then
-    if grep -Fxq "$start_cmd 127.0.0.1:8080" "$unit"; then
-      # Migrate just the original managed listener. Preserve other unit settings.
-      awk -v cmd="$start_cmd" '$0 == cmd " 127.0.0.1:8080" { $0 = cmd " :8080" } { print }' "$unit" >"$tmp/leap.service"
-    fi
-  else
+  # Preserve the administrator's bind address across reinstallations.
+  if [[ $previous == no ]]; then
     write_service
   fi
   if [[ -f $tmp/leap.service ]]; then
@@ -313,19 +309,21 @@ main() {
   rollback=no
   rm -f -- "$tmp/previous" "$tmp/previous.service"
   echo "leap $version 安装完成，已启动并设置开机自启。数据目录：$data"
-  if host=$(public_host); then
-    printf '后台访问地址：http://%s:8080/\n' "$host"
-  else
-    echo '未能识别公网 IP，请用云服务器控制台的公网 IP 打开 http://服务器公网IP:8080/'
-  fi
   if [[ -f $data/setup-code && ! -L $data/setup-code ]]; then
+    if grep -Fxq "$start_cmd 127.0.0.1:8080" "$unit"; then
+      echo '后台仅在本机监听，请使用 http://127.0.0.1:8080/'
+    elif host=$(public_host); then
+      printf '后台访问地址：http://%s:8080/\n' "$host"
+    else
+      echo '未能识别公网 IP，请用云服务器控制台的公网 IP 打开 http://服务器公网IP:8080/'
+    fi
     read -r code < "$data/setup-code" || code=
     if [[ $code =~ ^[A-Za-z0-9_-]{32}$ ]]; then
       printf '首次使用初始化码：%s\n' "$code"
     fi
+    echo '后台使用 HTTP。请在安全组和防火墙中仅允许你的管理 IP 访问 TCP 8080。'
   else
-    echo '已完成初始化，请使用原管理员密码登录。'
+    echo '已保留后台访问设置，请使用原管理地址和安全入口登录。'
   fi
-  echo '后台使用 HTTP。请在安全组和防火墙中仅允许你的管理 IP 访问 TCP 8080。'
 }
 main

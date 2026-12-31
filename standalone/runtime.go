@@ -22,6 +22,7 @@ import (
 var gatewayRoutes string
 
 type Options struct {
+	proxyKey, logKey                         string
 	Version                                  string
 	DataDir, AdminListen, AdminDomain, Email string
 	HTTPPort, HTTPSPort                      int
@@ -106,21 +107,47 @@ func runtimeConfig(o Options, value state) ([]byte, error) {
 		if o.HTTPOnly {
 			scheme, listen = "http", o.HTTPPort
 		}
-		fmt.Fprintf(&config, "%s://%s:%d {\n log_skip\n", scheme, domain, listen)
-		if admin.AllowedIPs != "" {
-			ips := strings.Fields(admin.AllowedIPs)
-			if len(ips) == 0 {
+		allowed := strings.Fields(admin.AllowedIPs)
+		if len(allowed) == 0 && (admin.Stealth || admin.AllowedIPs != "") {
+			return nil, errors.New("后台访问 IP 无效")
+		}
+		for _, ip := range allowed {
+			if net.ParseIP(ip) == nil {
 				return nil, errors.New("后台访问 IP 无效")
 			}
-			for _, ip := range ips {
-				if net.ParseIP(ip) == nil {
-					return nil, errors.New("后台访问 IP 无效")
-				}
-			}
-			fmt.Fprintf(&config, " @allowed remote_ip %s\n route {\n  reverse_proxy @allowed 127.0.0.1:%s\n  header Referrer-Policy no-referrer\n  header Cache-Control no-store\n  redir http://127.0.0.1/ 303\n }\n", strings.Join(ips, " "), port)
-		} else {
-			fmt.Fprintf(&config, " reverse_proxy 127.0.0.1:%s\n", port)
 		}
+		var deny string
+		if admin.Stealth {
+			key := o.logKey
+			if key == "" {
+				key = "unbound"
+			}
+			deny = fmt.Sprintf("  @blocked not remote_ip %s\n  leap_drop @blocked %s\n", strings.Join(allowed, " "), key)
+			// A host-specific HTTP route takes precedence over Caddy's generated
+			// redirects. Active ACME challenges run before user HTTP handlers.
+			if !o.HTTPOnly {
+				dest := domain
+				if o.HTTPSPort != 443 {
+					dest = net.JoinHostPort(domain, strconv.Itoa(o.HTTPSPort))
+				}
+				fmt.Fprintf(&config, "http://%s:%d {\n log_skip\n route {\n%s  redir https://%s{uri} 308\n }\n}\n", domain, o.HTTPPort, deny, dest)
+			}
+		}
+		fmt.Fprintf(&config, "%s://%s:%d {\n log_skip\n route {\n%s", scheme, domain, listen, deny)
+		matcher := ""
+		if !admin.Stealth && len(allowed) > 0 {
+			fmt.Fprintf(&config, "  @allowed remote_ip %s\n", strings.Join(allowed, " "))
+			matcher = "@allowed "
+		}
+		fmt.Fprintf(&config, "  reverse_proxy %s127.0.0.1:%s", matcher, port)
+		if o.proxyKey != "" {
+			fmt.Fprintf(&config, " {\n   header_up X-Leap-Proxy %s\n  }", o.proxyKey)
+		}
+		config.WriteString("\n")
+		if matcher != "" {
+			config.WriteString("  header Referrer-Policy no-referrer\n  header Cache-Control no-store\n  redir http://127.0.0.1/ 303\n")
+		}
+		config.WriteString(" }\n")
 		config.WriteString("}\n")
 	}
 	raw, _, err := caddyconfig.GetAdapter("caddyfile").Adapt([]byte(config.String()), nil)

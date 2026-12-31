@@ -15,6 +15,7 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func exampleState(n int) state {
@@ -77,6 +78,13 @@ func TestBoundedConcurrentDNS(t *testing.T) {
 	cookie, csrf := setup(t, s, code)
 	const count = 12
 	dnsFixture(t, s, count)
+	// Measure provider contention independently of twelve password hashes
+	// under the race detector. The request still passes normal authentication.
+	hash, err := bcrypt.GenerateFromPassword([]byte(ownerPass), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.store.state.Password = string(hash)
 	d := &heldProvider{reached: make(chan struct{}, count), release: make(chan struct{})}
 	d.zones = []Zone{{"zone", "example.org"}}
 	for _, site := range s.store.state.Sites {
@@ -89,7 +97,7 @@ func TestBoundedConcurrentDNS(t *testing.T) {
 	finished := make(chan bool, count)
 	for i := range count {
 		go func() {
-			w, res := call(t, s, "POST", fmt.Sprintf("/api/sites/%d/sync", i), nil, cookie, csrf)
+			w, res := verifiedCall(t, s, "POST", fmt.Sprintf("/api/sites/%d/sync", i), nil, cookie, csrf)
 			finished <- w.Code == 200 && res["dns_status"] == "ready"
 		}()
 	}
@@ -149,7 +157,7 @@ func TestDNSRetryRevalidates(t *testing.T) {
 		d := &flakyProvider{offline: true}
 		d.zones = []Zone{{"zone", "example.org"}}
 		s.factory = func(Account) DNS { return d }
-		w, _ := call(t, s, "POST", "/api/sites/0/sync", nil, cookie, csrf)
+		w, _ := verifiedCall(t, s, "POST", "/api/sites/0/sync", nil, cookie, csrf)
 		site := s.store.state.Sites[0]
 		if w.Code != 200 || site.RetryAt <= time.Now().Unix() {
 			t.Fatal("failed to schedule retry")
@@ -364,7 +372,7 @@ func TestBatchSyncOutlivesSubmission(t *testing.T) {
 	release := func() { once.Do(func() { close(d.release) }) }
 	defer release()
 	body := map[string]any{"action": "sync", "ids": ids}
-	w, progress := call(t, s, "POST", "/api/batch", body, c, csrf)
+	w, progress := verifiedCall(t, s, "POST", "/api/batch", body, c, csrf)
 	if w.Code != 202 || progress["done"] != float64(0) {
 		t.Fatal(w.Body.String())
 	}

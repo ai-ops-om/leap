@@ -77,6 +77,21 @@ func call(t *testing.T, s *Server, method, path string, payload any, cookie *htt
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w, out
 }
+
+// Existing positive-path cases authorize the individual operation. call()
+// deliberately remains a raw request for auth and negative-path tests.
+func verifiedCall(t *testing.T, s *Server, method, path string, payload any, cookie *http.Cookie, csrf string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	fields := map[string]json.RawMessage{}
+	if payload != nil {
+		raw, err := json.Marshal(payload)
+		if err != nil || json.Unmarshal(raw, &fields) != nil {
+			t.Fatal("invalid operation data")
+		}
+	}
+	fields["current_password"], _ = json.Marshal(ownerPass)
+	return call(t, s, method, path, fields, cookie, csrf)
+}
 func setup(t *testing.T, s *Server, code string) (*http.Cookie, string) {
 	t.Helper()
 	w, out := call(t, s, "POST", "/api/setup", map[string]string{"code": code, "password": "test-owner-password", "ipv4": "203.0.113.99"}, nil, "")
@@ -99,11 +114,11 @@ func TestOwnerSetupAuthenticationAndCSRF(t *testing.T) {
 	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
 		t.Fatal("unsafe session cookie")
 	}
-	w, _ = call(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.10"}, cookie, "")
+	w, _ = verifiedCall(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.10"}, cookie, "")
 	if w.Code != 403 {
 		t.Fatal("missing CSRF accepted")
 	}
-	w, _ = call(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.10"}, cookie, csrf)
+	w, _ = verifiedCall(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.10"}, cookie, csrf)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -163,7 +178,7 @@ func TestSiteCreationSyncAndCredentialSecrecy(t *testing.T) {
 		}
 		return driver
 	}
-	w, out := call(t, s, "POST", "/api/accounts", map[string]string{"name": "My account", "provider": "cloudflare", "token": "provider-token"}, cookie, csrf)
+	w, out := verifiedCall(t, s, "POST", "/api/accounts", map[string]string{"name": "My account", "provider": "cloudflare", "token": "provider-token"}, cookie, csrf)
 	if w.Code != 200 {
 		t.Fatal(w.Code, out)
 	}
@@ -172,8 +187,8 @@ func TestSiteCreationSyncAndCredentialSecrecy(t *testing.T) {
 	if strings.Contains(w.Body.String(), "sealed") || strings.Contains(w.Body.String(), "provider-token") {
 		t.Fatal("credential leaked")
 	}
-	call(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.10"}, cookie, csrf)
-	w, out = call(t, s, "POST", "/api/sites", map[string]any{"domain": "go.example.com", "target": "https://target.example.org/start", "account_id": id, "zone": Zone{ID: "zone", Name: "forged.example"}, "enabled": true, "code": 302}, cookie, csrf)
+	verifiedCall(t, s, "PUT", "/api/settings", Settings{IPv4: "203.0.113.10"}, cookie, csrf)
+	w, out = verifiedCall(t, s, "POST", "/api/sites", map[string]any{"domain": "go.example.com", "target": "https://target.example.org/start", "account_id": id, "zone": Zone{ID: "zone", Name: "forged.example"}, "enabled": true, "code": 302}, cookie, csrf)
 	if w.Code != 200 || out["dns_status"] != "ready" || len(driver.writes) != 1 {
 		t.Fatal(w.Code, out, driver.writes)
 	}
@@ -182,15 +197,15 @@ func TestSiteCreationSyncAndCredentialSecrecy(t *testing.T) {
 		t.Fatal("state leaks secrets")
 	}
 	siteID := s.store.state.Sites[0].ID
-	w, out = call(t, s, "POST", "/api/sites/"+siteID+"/sync", map[string]any{}, cookie, csrf)
+	w, out = verifiedCall(t, s, "POST", "/api/sites/"+siteID+"/sync", map[string]any{}, cookie, csrf)
 	if w.Code != 200 || len(driver.writes) != 1 {
 		t.Fatal("retry duplicated record", out)
 	}
-	w, _ = call(t, s, "DELETE", "/api/accounts/"+id, nil, cookie, csrf)
+	w, _ = verifiedCall(t, s, "DELETE", "/api/accounts/"+id, nil, cookie, csrf)
 	if w.Code != 409 {
 		t.Fatal("referenced account deleted")
 	}
-	w, _ = call(t, s, "DELETE", "/api/sites/"+siteID, nil, cookie, csrf)
+	w, _ = verifiedCall(t, s, "DELETE", "/api/sites/"+siteID, nil, cookie, csrf)
 	if w.Code != 200 || len(driver.records) != 0 {
 		t.Fatal("site removal did not clean managed DNS")
 	}

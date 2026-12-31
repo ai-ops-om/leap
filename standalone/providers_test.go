@@ -83,17 +83,17 @@ func TestPowerDNSLifecycle(t *testing.T) {
 	s, code := newTestServer(t)
 	cookie, csrf := setup(t, s, code)
 	input := map[string]any{"provider": "powerdns", "name": "Private", "credentials": map[string]string{"endpoint": api.URL + "/dns/", "api_key": "private-key"}}
-	w, out := call(t, s, "POST", "/api/accounts", input, cookie, csrf)
+	w, out := verifiedCall(t, s, "POST", "/api/accounts", input, cookie, csrf)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "private-key") || len(out["zones"].([]any)) != 1 {
 		t.Fatalf("account: %s", w.Body.String())
 	}
 	id := out["account"].(map[string]any)["id"].(string)
 	input["credentials"] = map[string]string{"endpoint": api.URL}
-	if w, _ = call(t, s, "PUT", "/api/accounts/"+id, input, cookie, csrf); w.Code != 400 {
+	if w, _ = verifiedCall(t, s, "PUT", "/api/accounts/"+id, input, cookie, csrf); w.Code != 400 {
 		t.Fatal("partial credential change")
 	}
 	input["credentials"] = map[string]string{}
-	if w, _ = call(t, s, "PUT", "/api/accounts/"+id, input, cookie, csrf); w.Code != 200 {
+	if w, _ = verifiedCall(t, s, "PUT", "/api/accounts/"+id, input, cookie, csrf); w.Code != 200 {
 		t.Fatal("blank edit did not retain credentials")
 	}
 	a, err := s.account(id)

@@ -16,6 +16,7 @@ import {
   UiMessage,
   UiAlert,
 } from "../src/ui";
+import ConfirmMutation from "./ConfirmMutation";
 import ConfirmHost from "../src/ui/ConfirmHost";
 import MessageHost from "../src/ui/MessageHost";
 import { api, notify } from "./api";
@@ -478,6 +479,7 @@ function App() {
   return (
     <div className="console-root">
       <TopBar view={view} logout={logout} />
+      <ConfirmMutation />
       <div className="console-workspace">
         <div className="console-region console-region-gateway console-navigation-collapsed">
           <div className="console-region-body">

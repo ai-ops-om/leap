@@ -125,6 +125,9 @@ func (s *Server) siteAPI(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	if len(parts) == 2 && parts[1] == "sync" && r.Method == "POST" {
+		if !s.confirmOnly(w, r, "同步域名解析 "+site.Domain) {
+			return
+		}
 		result, status, err := s.syncNow(r.Context(), site)
 		if err != nil {
 			writeError(w, status, err.Error())
@@ -158,6 +161,9 @@ func (s *Server) siteAPI(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	if r.Method == "DELETE" {
+		if !s.confirmOnly(w, r, "删除站点 "+site.Domain) {
+			return
+		}
 		if err := s.deleteSites(r.Context(), map[string]bool{id: true}, nil); err != nil {
 			writeError(w, 409, err.Error())
 			return

@@ -1,5 +1,12 @@
 import { UiMessage, UiMessageBox } from "../src/ui";
 let csrf = "";
+let confirmMutation;
+export function registerConfirmation(handler) {
+  confirmMutation = handler;
+  return () => {
+    if (confirmMutation === handler) confirmMutation = undefined;
+  };
+}
 // Share concurrent polling reads, never cache completed responses or writes.
 const reads = new Map();
 export function api(path, method = "GET", data) {
@@ -14,8 +21,12 @@ export function api(path, method = "GET", data) {
   reads.set(path, pending);
   return pending;
 }
-async function request(path, method, data) {
-  const options = { method, headers: { "X-CSRF-Token": csrf } };
+async function request(path, method, data, verified = false) {
+  const options = {
+    method,
+    redirect: "error",
+    headers: { "X-CSRF-Token": csrf },
+  };
   if (data instanceof FormData) options.body = data;
   else if (method !== "GET") {
     options.headers["Content-Type"] = "application/json";
@@ -24,6 +35,20 @@ async function request(path, method, data) {
   const result = await fetch("./api/" + path, options);
   if (!result.ok) {
     const error = await result.json().catch(() => ({}));
+    if (
+      result.status === 428 &&
+      error.action &&
+      !verified &&
+      method !== "GET" &&
+      confirmMutation
+    ) {
+      const original = options.headers["X-CSRF-Token"];
+      const payload = JSON.parse(options.body);
+      return confirmMutation(error.action, error.mfa, (auth) => {
+        if (csrf !== original) throw Error("登录状态已变化，请重新操作");
+        return request(path, method, { ...payload, ...auth }, true);
+      });
+    }
     if (result.status === 401 && path !== "login")
       window.dispatchEvent(new Event("owner-logout"));
     throw Object.assign(Error(error.error || "操作未完成，请刷新后重试"), {

@@ -137,6 +137,7 @@ func hostedZone(zones []Zone, id, domain string) (Zone, error) {
 
 func (s *Server) saveSite(w http.ResponseWriter, r *http.Request, id string) {
 	var input struct {
+		credentials
 		Domain    string   `json:"domain"`
 		Target    string   `json:"target"`
 		Targets   []string `json:"targets"`
@@ -159,6 +160,9 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	if domain == s.adminDomain() {
 		writeError(w, 400, "此域名是管理后台地址，请使用其他入口域名")
+		return
+	}
+	if !s.confirmMutation(w, r, input.credentials, "保存站点 "+domain) {
 		return
 	}
 	next := s.store.state
@@ -304,6 +308,7 @@ func (s *Server) groupAPI(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) batchAPI(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		credentials
 		Action    string                  `json:"action"`
 		IDs       []string                `json:"ids"`
 		Confirmed map[string][]dnsBinding `json:"confirmed"`
@@ -316,6 +321,15 @@ func (s *Server) batchAPI(w http.ResponseWriter, r *http.Request) {
 	if len(in.IDs) == 0 || len(in.IDs) > 1000 {
 		writeError(w, 400, "请先选择站点")
 		return
+	}
+	if in.Action == "delete" || in.Action == "sync" {
+		label := "批量同步域名解析"
+		if in.Action == "delete" {
+			label = "删除站点并清理解析"
+		}
+		if !s.confirmMutation(w, r, in.credentials, fmt.Sprintf("%s（%d 个站点）", label, len(in.IDs))) {
+			return
+		}
 	}
 	next := copyState(s.store.state)
 	selected := map[string]bool{}
