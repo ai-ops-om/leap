@@ -369,6 +369,7 @@ function Backup({ model, reload }) {
             <input
               ref={picker}
               type="file"
+              hidden
               id="backup"
               accept=".gwb"
               disabled={busy}
@@ -377,6 +378,19 @@ function Backup({ model, reload }) {
                 setRestored(false);
               }}
             />
+            <div className="backup-picker">
+              <UiButton
+                id="choose-backup"
+                nativeType="button"
+                disabled={busy}
+                onClick={() => picker.current?.click()}
+              >
+                {file ? "重新选择" : "选择文件"}
+              </UiButton>
+              <span role="status" title={file?.name}>
+                {file?.name || "未选择任何文件"}
+              </span>
+            </div>
           </UiFormItem>
           <div className="ao-grid">
             <Field
