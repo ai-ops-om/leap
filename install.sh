@@ -112,8 +112,133 @@ ready() {
   return 1
 }
 
+fetch_verified() {
+  local actual expected
+  download -o "$tmp/SHA256SUMS" "$repo/releases/download/$version/SHA256SUMS"
+  expected=$(awk -v file="$asset" '$2 == file {print $1}' "$tmp/SHA256SUMS")
+  [[ $expected =~ ^[0-9a-f]{64}$ ]] || fail "校验文件中缺少有效的 $asset 记录。"
+  download -o "$tmp/leap" "$repo/releases/download/$version/$asset"
+  actual=$(sha256sum "$tmp/leap")
+  actual=${actual%% *}
+  [[ $actual == "$expected" ]] || fail 'SHA-256 校验不一致，未替换现有程序。'
+  chmod 0755 "$tmp/leap"
+}
+
+# These functions are installed as a fixed, root-owned worker. No shell
+# commands, URLs, or executable files are accepted from the running web app.
+update_status() {
+  printf '%s %s\n' "$1" "$version" > /run/leap-update.status.new
+  chmod 0644 /run/leap-update.status.new
+  mv -fT /run/leap-update.status.new /run/leap-update.status
+}
+
+finish_update() {
+  local rc=$?
+  trap - EXIT
+  set +e
+  if (( rc != 0 )); then
+    if [[ -n $tmp && -f $tmp/previous ]]; then
+      if mv -fT "$tmp/previous" "$binary" && systemctl restart leap.service && ready; then
+        update_status rolled_back
+      else
+        update_status recovery_failed
+      fi
+    else
+      update_status failed
+    fi
+  fi
+  rm -f -- "$request"
+  if [[ -n $tmp && ! -e $tmp/previous ]]; then rm -rf -- "$tmp"; fi
+  exit "$rc"
+}
+
+online_update() {
+  local latest
+  # Read only the strictly validated basename. Never open files from the app.
+  for request in /run/leap/update-v*; do
+    version=${request##*/update-}
+    if [[ ! $version =~ ^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$ ]]; then
+      rm -f -- "$request"
+      continue
+    fi
+    trap finish_update EXIT
+    trap 'exit 143' TERM HUP INT
+    exec 9>/run/leap-install.lock
+    flock -n 9 || fail '已有安装任务正在运行。'
+    update_status downloading
+    latest=$(download -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
+    [[ $latest == "$repo/releases/tag/$version" ]] || fail '版本已变化，请重新检查。'
+    tmp=$(mktemp -d /usr/local/bin/.leap-update.XXXXXXXX)
+    fetch_verified
+    update_status restarting
+    ln "$binary" "$tmp/previous"
+    mv -fT "$tmp/leap" "$binary"
+    systemctl restart leap.service
+    ready || fail '新版未正常启动，正在回滚。'
+    rm -f -- "$tmp/previous"
+    update_status success
+    return 0
+  done
+}
+
+install_updater() {
+  local service=/etc/systemd/system/leap-update.service watcher=/etc/systemd/system/leap-update.path
+  local worker=/usr/local/libexec/leap-update dropin=/etc/systemd/system/leap.service.d/online-update.conf
+  local file
+  for file in "$worker" "$service" "$watcher" "$dropin"; do
+    if [[ -L $file ]] || { [[ -e $file ]] && ! grep -Fxq "$marker" "$file"; }; then
+      fail "$file 已有自定义配置，未覆盖。"
+    fi
+  done
+  # The installer may run via a pipe. Copy only its fixed helper functions.
+  {
+    echo '#!/usr/bin/env bash'
+    echo "$marker"
+    echo 'set -euo pipefail'
+    echo 'umask 077'
+    echo 'tmp='
+    printf 'repo=%q\nbinary=%q\nasset=%q\n' "$repo" "$binary" "$asset"
+    declare -f fail download fetch_verified ready update_status finish_update online_update
+    echo 'online_update'
+  } > "$tmp/worker"
+  cat >"$tmp/dropin" <<UNIT
+$marker
+[Service]
+RuntimeDirectory=leap
+RuntimeDirectoryMode=0700
+Environment=LEAP_SYSTEMD_UPDATE=1
+UNIT
+  cat >"$tmp/service" <<UNIT
+$marker
+[Unit]
+Description=Install a verified leap release
+[Service]
+Type=oneshot
+ExecStart=$worker
+TimeoutStartSec=25min
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UNIT
+  cat >"$tmp/watcher" <<UNIT
+$marker
+[Unit]
+Description=Watch for leap update requests
+[Path]
+PathExistsGlob=/run/leap/update-v*
+Unit=leap-update.service
+[Install]
+WantedBy=multi-user.target
+UNIT
+  install -D -m 0755 "$tmp/worker" "$worker"
+  install -D -m 0644 "$tmp/service" "$service"
+  install -D -m 0644 "$tmp/watcher" "$watcher"
+  install -D -m 0644 "$tmp/dropin" "$dropin"
+}
+
+
 main() {
-  local arch asset latest version expected actual tool code host
+  local arch asset latest version tool code host
   [[ $(uname -s) == Linux ]] || fail '仅支持 Linux 服务器。'
   case "$(uname -m)" in
     x86_64|amd64) arch=amd64 ;;
@@ -158,14 +283,8 @@ main() {
   [[ $latest == "$repo/releases/tag/$version" && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     fail '未找到可用的正式版本。'
   echo "正在下载 leap $version 并校验文件…"
-  download -o "$tmp/SHA256SUMS" "$repo/releases/download/$version/SHA256SUMS"
-  expected=$(awk -v file="$asset" '$2 == file {print $1}' "$tmp/SHA256SUMS")
-  [[ $expected =~ ^[0-9a-f]{64}$ ]] || fail "校验文件中缺少有效的 $asset 记录。"
-  download -o "$tmp/leap" "$repo/releases/download/$version/$asset"
-  actual=$(sha256sum "$tmp/leap")
-  actual=${actual%% *}
-  [[ $actual == "$expected" ]] || fail 'SHA-256 校验不一致，未替换现有程序。'
-  chmod 0755 "$tmp/leap"
+  fetch_verified
+  install_updater
 
   if [[ $previous == yes ]]; then
     if grep -Fxq "$start_cmd 127.0.0.1:8080" "$unit"; then
@@ -187,6 +306,7 @@ main() {
   if [[ -n $stage ]]; then mv -fT "$stage" "$unit"; stage=; fi
   mv -fT "$tmp/leap" "$binary"
   systemctl daemon-reload
+  systemctl enable --now leap-update.path
   systemctl enable leap.service
   systemctl restart leap.service
   ready || fail '启动未通过检查，请检查 80、443、8080 端口及 journalctl -u leap.service 日志。'

@@ -40,6 +40,7 @@ type loginAttempt struct {
 type Server struct {
 	gatewayApp    *gateway.App
 	activeStorage string
+	updates       *updateManager
 	stats         *siteStats
 	logs          *localLogs
 	mu            sync.Mutex
@@ -93,6 +94,7 @@ func New(o Options) (*Server, string, error) {
 			}
 		}
 	}
+	server.updates = newUpdateManager(o.Version)
 	server.stats = newSiteStats(s.db)
 	server.logs = &localLogs{key: randomID(16)}
 	logDestinations.Store(server.logs.key, server.logs)
@@ -212,11 +214,23 @@ func (s *Server) limited(r *http.Request) bool {
 	return false
 }
 func (s *Server) api(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	path := strings.TrimSuffix(r.URL.Path, "/")
-	value := s.store.state
+	s.mu.Lock()
 	current, authenticated := s.current(r)
+	if path == "/api/update" && r.Method == "GET" && authenticated {
+		// A slow release check must not pause other console requests.
+		s.mu.Unlock()
+		var msg string
+		if check := r.URL.Query().Get("check"); check != "" {
+			msg = s.updates.check(r.Context(), check == "force")
+		}
+		info := s.updates.info()
+		info.Message = msg
+		writeJSON(w, 200, info)
+		return
+	}
+	defer s.mu.Unlock()
+	value := s.store.state
 	if path == "/api/status" && r.Method == "GET" {
 		writeJSON(w, 200, map[string]any{"setup_required": value.Password == "", "authenticated": authenticated, "csrf": current.CSRF, "http_only": s.options.HTTPOnly, "admin_domain": s.options.AdminDomain})
 		return
@@ -302,6 +316,19 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case path == "/api/update" && r.Method == "POST":
+		var input struct {
+			Version string `json:"version"`
+		}
+		if err := decode(w, r, &input); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		if err := s.updates.queue(input.Version); err != nil {
+			writeError(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 202, map[string]any{"version": input.Version})
 	case path == "/api/restore" && r.Method == "POST":
 		s.restoreAPI(w, r)
 	case path == "/api/backup" && r.Method == "POST":

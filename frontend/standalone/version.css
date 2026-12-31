@@ -1,0 +1,94 @@
+.console-global-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.leap-version {
+  background: #f8fafc;
+  border: 1px solid #d4dee8;
+  color: #51637a;
+  font: 600 12px/1.5 var(--dk-font);
+  border-radius: 20px;
+  box-shadow: var(--compact-shadow);
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.leap-version:hover {
+  background: #fff;
+  box-shadow: var(--raised-shadow);
+}
+.leap-version:active {
+  box-shadow: var(--pressed-shadow);
+}
+.leap-version[data-update="true"] {
+  color: #147455;
+  background: #e4f7ed;
+  border-color: #abdaca;
+}
+.leap-version span {
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid #94ccb5;
+}
+.version-info {
+  display: grid;
+  gap: 16px;
+}
+.version-info > div:not(.ui-alert) {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.version-info p {
+  margin: 0;
+  line-height: 1.85;
+}
+@media (max-width: 730px) {
+  .console-global-brand {
+    gap: 7px;
+  }
+  .leap-version {
+    position: relative;
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+  .leap-version span {
+    display: none;
+  }
+  .leap-version[data-update="true"]::after {
+    content: "";
+    position: absolute;
+    top: -1px;
+    right: -2px;
+    width: 8px;
+    height: 8px;
+    background: #19ab76;
+    border: 1px solid white;
+    border-radius: 50%;
+  }
+}
+@media (max-width: 365px) {
+  .console-global-brand {
+    gap: 4px;
+  }
+  .console-global-brand a strong {
+    font-size: 16px;
+  }
+  .console-global-brand img {
+    width: 19px;
+    height: 19px;
+  }
+  .console-global-tools .console-tool-button {
+    min-width: 22px;
+    width: 23px;
+    padding: 0;
+  }
+  .console-global-bar {
+    padding: 0 3px;
+  }
+  .leap-version {
+    font-size: 10px;
+    padding: 2px 4px;
+  }
+}

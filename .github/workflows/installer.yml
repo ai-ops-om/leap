@@ -30,7 +30,7 @@ jobs:
           bash -n install.sh
           # Only run the installer on a disposable GitHub-hosted runner.
           [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
-          trap 'sudo systemctl disable --now leap.service || true' EXIT
+          trap 'sudo systemctl disable --now leap-update.path leap.service || true' EXIT
           umask 077
           sudo bash install.sh > "$RUNNER_TEMP/install.log"
           grep -Eq '后台访问地址：http://[^ ]+:8080/|未能识别公网 IP' "$RUNNER_TEMP/install.log"
@@ -63,3 +63,18 @@ jobs:
           systemctl is-active --quiet leap.service
           [[ "$before" == "$(sudo sha256sum /var/lib/leap/{master.key,setup-code})" ]]
           curl -fsS http://127.0.0.1:8080/bundle/console.js -o /dev/null
+
+          # Exercise path activation and the fixed worker using the current public release.
+          systemctl is-active --quiet leap-update.path
+          systemctl is-enabled --quiet leap-update.path
+          systemd-analyze verify /etc/systemd/system/leap-update.{service,path}
+          version=$(leap --version | awk '{print $2}')
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sudo touch "/run/leap/update-$version"
+          for attempt in {1..100}; do
+            if grep -Fqx "success $version" /run/leap-update.status 2>/dev/null; then break; fi
+            sleep 2
+          done
+          grep -Fqx "success $version" /run/leap-update.status
+          [[ "$before" == "$(sudo sha256sum /var/lib/leap/{master.key,setup-code})" ]]
+          check_console

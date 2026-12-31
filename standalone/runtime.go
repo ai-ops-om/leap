@@ -22,6 +22,7 @@ import (
 var gatewayRoutes string
 
 type Options struct {
+	Version                                  string
 	DataDir, AdminListen, AdminDomain, Email string
 	HTTPPort, HTTPSPort                      int
 	HTTPOnly                                 bool

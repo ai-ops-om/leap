@@ -37,7 +37,7 @@ func main() {
 		return
 	}
 	flags := flag.NewFlagSet("leap", flag.ExitOnError)
-	o := standalone.Options{}
+	o := standalone.Options{Version:version}
 	flags.StringVar(&o.DataDir, "data-dir", "./gateway-data", "本机数据和证书目录（备份时请使用页面导出）")
 	flags.StringVar(&o.AdminListen, "listen", ":8080", "管理页面监听地址")
 	flags.StringVar(&o.AdminDomain, "admin-domain", "", "可选：管理后台域名，Caddy 自动签发 HTTPS（DNS 需已指向本机）")

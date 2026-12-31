@@ -193,9 +193,47 @@ func certificates(dir string) map[string]certificate {
 }
 
 func (s *Server) usageAPI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("overview") == "1" {
+		writeJSON(w, 200, s.stats.overview(s.store.state.Sites, time.Now()))
+		return
+	}
 	rows := map[string]usage{}
 	for _, site := range s.store.state.Sites {
 		rows[site.Domain] = s.stats.summary(site.Domain, r.URL.Query().Get("domain") == site.Domain)
 	}
 	writeJSON(w, 200, map[string]any{"usage": rows, "certificates": certificates(filepath.Join(s.store.dir, s.store.state.certificateDir()))})
+}
+
+// Snapshot all current sites against one clock boundary. The overview does not
+// need visitor addresses, failed URLs, or a certificate scan on every refresh.
+type siteSeries struct {
+	Visits  [24]int64 `json:"visits"`
+	Reports [24]int64 `json:"reports"`
+}
+type trafficOverview struct {
+	Start time.Time             `json:"start"`
+	Sites map[string]siteSeries `json:"sites"`
+}
+
+func (st *siteStats) overview(sites []Site, now time.Time) trafficOverview {
+	start := now.UTC().Truncate(time.Hour).Add(-23 * time.Hour)
+	first := start.Unix() / 3600
+	out := trafficOverview{Start: start, Sites: make(map[string]siteSeries, len(sites))}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, site := range sites {
+		h := st.entries[site.Domain]
+		if h == nil {
+			continue
+		}
+		var series siteSeries
+		for _, v := range h.Hours {
+			if i := v.Start - first; i >= 0 && i < 24 {
+				series.Visits[i] = v.Visits
+				series.Reports[i] = v.Reports
+			}
+		}
+		out.Sites[site.Domain] = series
+	}
+	return out
 }

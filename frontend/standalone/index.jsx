@@ -22,6 +22,8 @@ import { api, address, pendingSites, notify } from "./api";
 import { Settings, Accounts, Field } from "./Management";
 import Gateway from "./Gateway";
 import Logs from "./Logs";
+import SiteStats from "./SiteStats";
+import Version from "./Version";
 
 const setupKey = "gateway.firstSetup";
 function readCode() {
@@ -222,6 +224,7 @@ function TopBar({ view, logout }) {
               <img src="/favicon.svg?leap" width={28} height={28} alt="" />
               <strong>leap</strong>
             </C.Link>
+            <Version />
           </div>
           <div className="console-global-tools">
             {pages.map(([id, label, icon]) => (
@@ -344,53 +347,35 @@ function Overview({ model, reload }) {
   ];
   return (
     <section className="ao-workspace gateway-page">
-      <C.Header
-        variant="h1"
-        iconName="grid-view"
-        description={model.http_only ? "本机 HTTP 预览" : "按需 HTTPS 已启用"}
-        actions={<UiButton onClick={reload}>刷新状态</UiButton>}
-      >
-        总览
-      </C.Header>
-      <div className="local-stats">
-        {[
-          ["站点总数", model.sites.length],
-          ["已启用", ready],
-          ["待同步解析", pending],
-        ].map(([label, n]) => (
-          <UiCard key={label}>
-            <span>{label}</span>
-            <strong>{n}</strong>
-          </UiCard>
-        ))}
-      </div>
-      <div className="local-heading">
-        <h2>新手引导</h2>
-        <span>点击任意一项，前往对应页面配置</span>
-      </div>
-      <UiCard className="local-check">
-        <div className="check-title">
-          <C.Icon name="network-duotone" size={24} />
-          <strong>站点接入</strong>
-          <span>
-            {steps.filter((s) => s[2]).length} / {steps.length} 已完成
-          </span>
+      <SiteStats model={model} reload={reload}>
+        <div className="local-heading">
+          <h2>新手引导</h2>
+          <span>点击任意一项，前往对应页面配置</span>
         </div>
-        <ol className="setup-list">
-          {steps.map(([id, title, done, description], i) => (
-            <li key={title} className={done ? "complete" : ""}>
-              <button data-go={id} onClick={() => go(id)}>
-                <span className="step-dot">{done ? "✓" : i + 1}</span>
-                <span>
-                  <strong>{title}</strong>
-                  <small>{description}</small>
-                </span>
-                <C.Icon name="chevron-right" />
-              </button>
-            </li>
-          ))}
-        </ol>
-      </UiCard>
+        <UiCard className="local-check">
+          <div className="check-title">
+            <C.Icon name="network-duotone" size={24} />
+            <strong>站点接入</strong>
+            <span>
+              {steps.filter((s) => s[2]).length} / {steps.length} 已完成
+            </span>
+          </div>
+          <ol className="setup-list">
+            {steps.map(([id, title, done, description], i) => (
+              <li key={title} className={done ? "complete" : ""}>
+                <button data-go={id} onClick={() => go(id)}>
+                  <span className="step-dot">{done ? "✓" : i + 1}</span>
+                  <span>
+                    <strong>{title}</strong>
+                    <small>{description}</small>
+                  </span>
+                  <C.Icon name="chevron-right" />
+                </button>
+              </li>
+            ))}
+          </ol>
+        </UiCard>
+      </SiteStats>
     </section>
   );
 }
@@ -444,7 +429,14 @@ function App() {
         location.reload();
       });
     window.addEventListener("hashchange", route);
-    window.addEventListener("owner-logout", clear);
+    const expire = () => {
+      if (sessionStorage.getItem("leap.updating")) {
+        location.reload();
+        return;
+      }
+      clear();
+    };
+    window.addEventListener("owner-logout", expire);
     api("status")
       .then(async (data) => {
         if (data.authenticated) await reload();
@@ -453,7 +445,7 @@ function App() {
       .catch((e) => setError(e.message));
     return () => {
       window.removeEventListener("hashchange", route);
-      window.removeEventListener("owner-logout", clear);
+      window.removeEventListener("owner-logout", expire);
     };
   }, []);
   useEffect(() => {
