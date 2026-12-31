@@ -2,7 +2,35 @@
 
 leap 是一款站点跳转管理工具，支持按优先级选择可用的跳转地址、自动同步 DNS 解析和按需申请 HTTPS 证书。
 
-## 下载
+## 一键安装
+
+适用于使用 systemd 235 或更高版本的 Linux 服务器，支持 x86_64 和 ARM64。请先安装 curl，确认 80、443、8080 端口未被占用，并允许外部访问站点端口 80 和 443。
+
+在服务器终端执行下面的命令。如果已使用 root 登录，去掉 `sudo` 即可。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ai-ops-om/leap/main/install.sh | sudo bash
+```
+
+[安装脚本](install.sh)会识别服务器架构，下载并校验最新稳定版，启动 `leap.service` 并设置开机自启。首次运行请记下终端显示的初始化码。
+
+1. 在个人电脑上打开终端，将下面命令中的用户名和服务器 IP 换成实际值，连接后保持窗口打开。
+   ```sh
+   ssh -N -L 18080:127.0.0.1:8080 用户名@服务器IP
+   ```
+2. 打开 [管理后台](http://127.0.0.1:18080/)，输入初始化码，确认公网 IP 并设置登录密码。后台只监听服务器本机，无需向公网开放 8080。
+3. 进入[第一次创建站点](#第一次创建站点)添加 DNS 账号和站点。
+
+程序安装在 `/usr/local/bin/leap`，数据保存在 `/var/lib/leap`。再次运行安装命令会更新程序并重启服务，保留站点、账号和证书。升级前建议在「服务器设置 → 备份与恢复」下载备份。
+
+| 常用操作 | 服务器命令 |
+| --- | --- |
+| 首次设置前查看初始化码 | `sudo cat /var/lib/leap/setup-code` |
+| 查看服务状态 | `sudo systemctl status leap` |
+| 查看运行日志 | `sudo journalctl -u leap -n 100` |
+| 重启服务 | `sudo systemctl restart leap` |
+
+## 手动下载
 
 [最新稳定版](https://github.com/ai-ops-om/leap/releases/latest)提供两个 Linux 二进制。运行 `uname -m` 查看架构，下载对应文件。
 
@@ -13,7 +41,7 @@ leap 是一款站点跳转管理工具，支持按优先级选择可用的跳转
 
 把同一版本的 [SHA256SUMS](https://github.com/ai-ops-om/leap/releases/latest/download/SHA256SUMS) 放在同一目录，执行 `sha256sum --ignore-missing -c SHA256SUMS`。确认下载的文件显示 OK 后再改名并运行。
 
-## 在服务器使用
+## 手动运行
 
 1. 按服务器架构选择 Linux amd64（x86_64）或 arm64（aarch64）版本，上传并改名为 `leap`。准备一个专用数据目录，运行账号需要有写入权限和绑定 80/443 端口的权限。
 2. 确认云服务器允许外部访问 80 和 443，端口没有被其他网站服务占用。后台建议只监听本机，通过 SSH 端口转发或已有的安全管理网络访问。

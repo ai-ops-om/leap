@@ -1,0 +1,48 @@
+name: Linux installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - .github/workflows/installer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test installation and upgrade on a fresh systemd host
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n install.sh
+          # Only run the installer on a disposable GitHub-hosted runner.
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          trap 'sudo systemctl disable --now leap.service || true' EXIT
+          sudo bash install.sh > /dev/null
+          systemctl is-enabled --quiet leap.service
+          systemctl is-active --quiet leap.service
+          systemd-analyze verify /etc/systemd/system/leap.service
+          leap --version
+          curl -fsS http://127.0.0.1/health
+          curl -fsS http://127.0.0.1:8080/api/status | grep -q '"setup_required":true'
+          [[ "$(ps -o uid= -p "$(systemctl show -p MainPID --value leap.service)")" -gt 0 ]]
+          # Do not print credentials or the initialization code to the job log.
+          before=$(sudo sha256sum /var/lib/leap/{master.key,setup-code})
+          sudo bash < install.sh > /dev/null
+          systemctl is-enabled --quiet leap.service
+          systemctl is-active --quiet leap.service
+          [[ "$before" == "$(sudo sha256sum /var/lib/leap/{master.key,setup-code})" ]]
+          curl -fsS http://127.0.0.1:8080/bundle/console.js -o /dev/null
