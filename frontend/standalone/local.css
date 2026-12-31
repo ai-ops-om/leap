@@ -199,10 +199,6 @@ body {
     width: 23px;
     height: 23px;
   }
-  .console-inner .ui-table {
-    max-width: 100%;
-    overflow: auto;
-  }
 }
 
 @media (max-width: 600px) {
@@ -237,7 +233,10 @@ body {
 /* Depth is scoped to the standalone bundle, including portalled dialogs. */
 :root {
   --panel-shadow:
-    0 1px 2px #1d30431a, 0 4px 8px -3px #273b5420, 0 14px 26px -16px #25395230;
+    0 2px 3px #1d304324, 0 6px 10px -4px #25395233, 0 16px 24px -12px #25395238;
+  --field-shadow: inset 0 1px 3px #233b5812, 0 2px 3px #223b581a;
+  --compact-shadow:
+    inset 0 1px 0 #ffffffb3, 0 1px 2px #34496722, 0 3px 5px -2px #34496738;
   --raised-shadow:
     inset 0 1px 0 #ffffffb3, 0 2px 0 #b5c2d1, 0 4px 7px -2px #1b2c4938;
   --pressed-shadow: inset 0 2px 4px #14243833, 0 1px 0 #fff8;
@@ -251,16 +250,65 @@ body {
 .auth-brand img {
   filter: drop-shadow(0 2px 2px #13213840);
 }
-.console-root .gateway-landing-header .dk-card,
-.console-root .dk-card,
-.console-root .resource-categories,
-.console-root .dk-table,
-.console-root .dk-alert {
+/* Each surface owns its shadow. Only the inner table viewport scrolls. */
+.console-root
+  .gateway-page
+  :is(.dk-card, .resource-categories, .console-section-masthead, .dk-table),
+.dk-floating-row-menu,
+.local-restored {
   box-shadow: var(--panel-shadow);
 }
-.console-root .console-inner.ao-workspace {
+.console-root .gateway-page > .dk-header > .dk-header-icon,
+.dk-alert,
+.dk-notification {
+  box-shadow: var(--compact-shadow);
+}
+.console-root .gateway-page .ui-table {
+  min-width: 0;
+  max-width: 100%;
   overflow: visible;
 }
+body
+  .ui-form
+  :is(.dk-input input, textarea, .dk-select .select):not(:focus, :focus-within),
+.dk-table-filter .dk-input,
+.ao-pagination-controls .dk-select .select {
+  box-shadow: var(--field-shadow);
+}
+body .ui-form :is(.dk-input input, textarea):focus,
+body .dk-select .select:focus-within,
+.dk-table-filter .dk-input:focus-within {
+  box-shadow:
+    0 0 0 3px #20795620,
+    var(--field-shadow);
+}
+
+/* The outer page already scrolls. Keep the workspace open for raised
+   buttons, card shadows and keyboard outlines at the edges of the page. */
+.console-root .app-main > .gateway-page,
+.console-root .console-inner.ao-workspace {
+  height: auto;
+  overflow: visible;
+}
+.console-region-gateway .app-main {
+  padding-bottom: 34px;
+}
+body button.button:focus-visible {
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 2px;
+}
+/* Preserve horizontal scrolling without clipping the first and last group. */
+.console-root .resource-category-list {
+  padding: 8px 12px 14px;
+  margin: -8px -12px -14px;
+  scroll-padding-inline: 12px;
+}
+.console-root .gateway-landing-tabs {
+  box-sizing: border-box;
+  padding: 6px 8px 10px;
+  margin: -6px -8px -10px;
+}
+
 .auth-card .dk-card,
 dialog[open] {
   box-shadow:
@@ -271,11 +319,11 @@ dialog[open] {
 body button.button,
 .console-root .resource-category-list button,
 .console-root .gateway-landing-tabs .tabs-button > ul,
-.auth-screen .tabs-button > ul {
+.dk-modal-body .tabs-button > ul {
   box-shadow: var(--raised-shadow);
   transition:
     box-shadow 0.15s ease,
-    transform 0.15s ease,
+    translate 0.15s ease,
     background-color 0.15s ease;
 }
 body .button.button-control,
@@ -287,21 +335,13 @@ body .button.button-primary {
 }
 body .button.button-flat,
 .console-root .resource-category-list button {
-  box-shadow:
-    inset 0 1px 0 #ffffffb3,
-    0 1px 2px #34496720,
-    0 3px 5px -2px #34496730;
+  box-shadow: var(--compact-shadow);
 }
 .console-root .console-tool-button,
 .console-root .dk-pagination .button,
 .console-root .ui-row-actions .button {
   border-radius: 9px;
   background-color: var(--dk-subtle);
-}
-body .button:is(.dk-inline-button, .dk-top-menu-button),
-body .dk-input .button,
-body .dk-menu .button {
-  box-shadow: none;
 }
 .console-global-account .account-avatar,
 .step-dot {
@@ -310,27 +350,38 @@ body .dk-menu .button {
     0 2px 3px #1b304328,
     0 4px 8px -4px #1b304344;
 }
-body
-  button.button:not(:disabled):not(
-    .dk-inline-button,
-    .dk-top-menu-button
-  ):hover,
+body button.button:not(:disabled):hover,
 .console-root .resource-category-list button:hover {
-  transform: translateY(-1px);
+  translate: 0 -1px;
   box-shadow:
     inset 0 1px 0 #ffffff55,
     0 2px 2px #24344b30,
-    0 7px 13px -3px #24344b44;
+    0 5px 9px -3px #24344b44;
 }
 body button.button:not(:disabled):active,
 .console-root .resource-category-list button[aria-selected="true"],
 .console-root .console-tool-button[aria-current="page"] {
-  transform: translateY(1px);
+  translate: 0 1px;
   box-shadow: var(--pressed-shadow);
 }
-body button.button:disabled {
+/* Inline controls are already inset inside a field, menu or notification. */
+body
+  button.button:not(:disabled):is(
+    .dk-inline-button,
+    .dk-top-menu-button,
+    .dk-input *,
+    .dk-menu *,
+    .dk-notification *
+  ) {
   box-shadow: none;
-  transform: none;
+  translate: none;
+}
+body :is(.dk-notification, .dk-input, .dk-menu) button.button:focus-visible {
+  outline-offset: -3px;
+}
+body button.button:disabled {
+  box-shadow: 0 1px 2px #34496718;
+  translate: none;
 }
 .setup-list button:hover {
   box-shadow: 0 2px 7px #2236511c;
