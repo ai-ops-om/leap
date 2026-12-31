@@ -56,16 +56,24 @@ jobs:
           [[ "$(ps -o uid= -p "$(systemctl show -p MainPID --value leap.service)")" -gt 0 ]]
           # Do not print credentials or the initialization code to the job log.
           before=$(sudo sha256sum /var/lib/leap/{master.key,setup-code})
-          # Simulate the previous installer and verify an in-place listener migration.
-          stage="simulate old install"
+          # A reinstall or online update must not widen a restricted listener.
+          check_loopback_only() {
+            grep -Fq -- '--listen 127.0.0.1:8080' /etc/systemd/system/leap.service
+            curl --noproxy '*' --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/api/status | grep -q '"setup_required":true'
+            if curl --noproxy '*' --max-time 3 -sS -o /dev/null "http://$address:8080/api/status" 2>/dev/null; then
+              echo "::error::Loopback service unexpectedly reachable on network address"
+              exit 1
+            fi
+          }
+          stage="restrict the listener to loopback"
           sudo sed -i 's/--listen :8080$/--listen 127.0.0.1:8080/' /etc/systemd/system/leap.service
           sudo systemctl daemon-reload
           sudo systemctl restart leap.service
-          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/api/status -o /dev/null
-          if check_console 2>/dev/null; then echo "::error::Loopback service unexpectedly reachable on network address";exit 1; fi
-          stage="upgrade from loopback"
-          sudo bash < install.sh > /dev/null
-          check_console
+          check_loopback_only
+          stage="reinstall preserves loopback"
+          sudo bash < install.sh > "$RUNNER_TEMP/reinstall.log"
+          grep -Fq '后台仅在本机监听' "$RUNNER_TEMP/reinstall.log"
+          check_loopback_only
           systemctl is-enabled --quiet leap.service
           systemctl is-active --quiet leap.service
           [[ "$before" == "$(sudo sha256sum /var/lib/leap/{master.key,setup-code})" ]]
@@ -91,4 +99,4 @@ jobs:
           grep -Fqx "success $version" /run/leap-update.status
           stage="verify data and connectivity after restart"
           [[ "$before" == "$(sudo sha256sum /var/lib/leap/{master.key,setup-code})" ]]
-          check_console
+          check_loopback_only
