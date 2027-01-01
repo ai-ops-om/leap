@@ -117,12 +117,12 @@ func runtimeConfig(o Options, value state) ([]byte, error) {
 			}
 		}
 		var deny string
+		key := o.logKey
+		if key == "" {
+			key = "unbound"
+		}
 		if admin.Stealth {
-			key := o.logKey
-			if key == "" {
-				key = "unbound"
-			}
-			deny = fmt.Sprintf("  @blocked not remote_ip %s\n  leap_drop @blocked %s\n", strings.Join(allowed, " "), key)
+			deny = fmt.Sprintf("  @blocked not leap_remote_ip %s\n  leap_drop @blocked %s\n", key, key)
 			// A host-specific HTTP route takes precedence over Caddy's generated
 			// redirects. Active ACME challenges run before user HTTP handlers.
 			if !o.HTTPOnly {
@@ -136,7 +136,7 @@ func runtimeConfig(o Options, value state) ([]byte, error) {
 		fmt.Fprintf(&config, "%s://%s:%d {\n log_skip\n route {\n%s", scheme, domain, listen, deny)
 		matcher := ""
 		if !admin.Stealth && len(allowed) > 0 {
-			fmt.Fprintf(&config, "  @allowed remote_ip %s\n", strings.Join(allowed, " "))
+			fmt.Fprintf(&config, "  @allowed leap_remote_ip %s\n", key)
 			matcher = "@allowed "
 		}
 		fmt.Fprintf(&config, "  reverse_proxy %s127.0.0.1:%s", matcher, port)
@@ -182,7 +182,12 @@ func localSites(value state) map[string]gateway.LocalSite {
 func (s *Server) applyGateway(value state) error {
 	storage := value.certificateDir()
 	admin := s.options.adminConfig(value)
-	if s.gatewayApp == nil || s.activeStorage != storage || admin != s.activeAdmin {
+	// Individual IP addresses are read from the current policy, not the Caddyfile.
+	route := adminHTTPS{Domain: admin.Domain, Stealth: admin.Stealth}
+	if admin.AllowedIPs != "" {
+		route.AllowedIPs = "restricted"
+	}
+	if s.gatewayApp == nil || s.activeStorage != storage || route != s.activeAdmin {
 		raw, err := runtimeConfig(s.options, value)
 		if err != nil {
 			return err
@@ -204,7 +209,7 @@ func (s *Server) applyGateway(value state) error {
 		m.gatewayConnections = s.gatewayApp.TCPConnections
 		m.mu.Unlock()
 		s.activeStorage = storage
-		s.activeAdmin = admin
+		s.activeAdmin = route
 	}
 	return s.gatewayApp.ReplaceLocalSites(localSites(value), admin.Domain, s.observe)
 }

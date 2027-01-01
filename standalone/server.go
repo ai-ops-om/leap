@@ -144,8 +144,21 @@ func New(o Options) (*Server, string, error) {
 	server.stats = newSiteStats(s.db)
 	server.stats.retain(s.state.Sites)
 	server.logs.monitor = newServiceMonitor(o.DataDir)
+	server.publishRules()
 	logDestinations.Store(server.logs.key, server.logs)
 	server.startDelivery()
+	server.jobs.wg.Go(func() {
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-server.jobs.ctx.Done():
+				return
+			case now := <-tick.C:
+				server.expireGrants(now)
+			}
+		}
+	})
 	server.monitorDatabase()
 	server.startDNS()
 	return server, code, nil
@@ -518,6 +531,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"revision": revision, "mfa": mfa, "settings": value.Settings, "admin_https": info, "accounts": accounts, "sites": value.Sites, "groups": value.Groups, "http_only": s.options.HTTPOnly, "http_port": s.options.HTTPPort, "https_port": s.options.HTTPSPort})
 	case path == "/api/discover" && r.Method == "POST":
 		s.discoverAPI(w, r)
+	case path == "/api/admin-ips" && (r.Method == "GET" || r.Method == "POST"):
+		s.adminIPsAPI(w, r)
 	case path == "/api/admin-access" && r.Method == http.MethodPut:
 		s.setProtection(w, r, current)
 	case path == "/api/admin-entry" && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
@@ -640,6 +655,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) commit(next state) error {
 	old := s.store.state
+	if next.AdminHTTPS.AllowedIPs == "" || old.AdminHTTPS.Domain != next.AdminHTTPS.Domain {
+		next.AdminGrants = nil
+	}
 	if err := s.store.save(next); err != nil {
 		return errors.New("配置未保存，请检查磁盘空间")
 	}
@@ -649,6 +667,7 @@ func (s *Server) commit(next state) error {
 		}
 		return errors.New("网关未能应用配置，请检查 80/443 端口是否被其他程序占用；原配置已保留")
 	}
+	s.publishRules()
 	s.refreshChecks(old, next)
 	s.stats.retain(next.Sites)
 	return nil

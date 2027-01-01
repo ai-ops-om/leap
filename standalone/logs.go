@@ -69,6 +69,7 @@ func (r *logRing) after(id uint64) []logEntry {
 }
 
 type localLogs struct {
+ rules atomic.Pointer[adminRules]
 	tls               chan tlsEvent
 	denied            atomic.Uint64
 	monitor           *serviceMonitor

@@ -63,6 +63,8 @@ func auditAction(r *http.Request) string {
 		return "恢复备份"
 	case "/api/password":
 		return "修改登录密码"
+	case "/api/admin-ips":
+		return "修改后台 IP 白名单"
 	case "/api/admin-access":
 		return "修改后台访问保护"
 	case "/api/health":

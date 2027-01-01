@@ -8,8 +8,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
+	"time"
 )
 
 var validEntry = regexp.MustCompile(`^/[a-zA-Z0-9_-]{6,64}$`)
@@ -23,7 +23,7 @@ func (s *Server) adminEntry(next http.Handler) http.Handler {
 		cfg := s.options.adminConfig(s.store.state)
 		// Old keep-alive connections can remain open after the listener changes.
 		denied := s.store.state.AdminHTTPS.LocalOnly && !loopbackPeer(r)
-		if cfg.Stealth && !loopbackPeer(r) && !slices.Contains(strings.Fields(cfg.AllowedIPs), s.clientIP(r)) {
+		if cfg.Stealth && !loopbackPeer(r) && !s.logs.rules.Load().allows(s.clientIP(r), time.Now()) {
 			denied = true
 		}
 		s.mu.Unlock()

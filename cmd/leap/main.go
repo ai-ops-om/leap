@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -36,7 +37,19 @@ func main() {
 		caddycmd.Main()
 		return
 	}
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		if err := runManagement(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "leap:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	flags := flag.NewFlagSet("leap", flag.ExitOnError)
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), managementHelp)
+		fmt.Fprintln(flags.Output(), "\n启动与离线维护参数")
+		flags.PrintDefaults()
+	}
 	o := standalone.Options{Version: version}
 	flags.StringVar(&o.DataDir, "data-dir", "./gateway-data", "本机数据和证书目录（备份时请使用页面导出）")
 	flags.StringVar(&o.AdminListen, "listen", ":8080", "管理页面监听地址")
@@ -49,6 +62,10 @@ func main() {
 	compact := flags.Bool("compact", false, "离线检查并压缩数据库，请先停止服务")
 	restorePort := flags.Bool("restore-admin-port", false, "离线恢复管理端口并停用隐身模式（需先停止服务）")
 	_ = flags.Parse(os.Args[1:])
+	if flags.NArg() != 0 {
+		flags.Usage()
+		os.Exit(2)
+	}
 	if *restorePort {
 		if err := standalone.RestoreAdminPort(o.DataDir); err != nil {
 			log.Fatal(err)
@@ -85,6 +102,11 @@ func main() {
 		log.Fatalf("Caddy 启动失败，请检查站点端口：%v", err)
 	}
 	defer caddy.Stop()
+	if stopControl, err := console.StartControl(); err != nil {
+		log.Printf("本机管理接口未启动：%v", err)
+	} else {
+		defer stopControl()
+	}
 	address, domain := console.AdminEndpoints()
 	if host, port, err := net.SplitHostPort(address); err == nil && (host == "" || host == "0.0.0.0" || host == "::") {
 		address = "服务器IP:" + port

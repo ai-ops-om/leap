@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,7 +51,7 @@ func (s *Server) adminInfo(r *http.Request) map[string]any {
 	}
 	current, ok := s.current(r)
 	_, port, _ := net.SplitHostPort(s.options.AdminListen)
-	return map[string]any{"config": cfg, "https_login": ok && s.throughHTTPS(r) && current.HTTPSDomain == cfg.Domain, "port": port, "fixed_local": onlyLoopback(s.options.AdminListen), "denied": s.logs.denied.Load(), "url": url, "client_ip": s.clientIP(r), "managed_by_cli": s.options.AdminDomain != ""}
+	return map[string]any{"config": cfg, "temporary": s.store.state.AdminGrants, "https_login": ok && s.throughHTTPS(r) && current.HTTPSDomain == cfg.Domain, "port": port, "fixed_local": onlyLoopback(s.options.AdminListen), "denied": s.logs.denied.Load(), "url": url, "client_ip": s.clientIP(r), "managed_by_cli": s.options.AdminDomain != ""}
 }
 
 func adminIPs(raw, current string, public bool) (string, error) {
@@ -61,11 +60,11 @@ func adminIPs(raw, current string, public bool) (string, error) {
 	}
 	var ips []string
 	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return strings.ContainsRune(",， \n\t\r", r) }) {
-		ip, err := netip.ParseAddr(part)
-		if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+		ip, err := canonicalAdminIP(part)
+		if err != nil {
 			return "", errors.New("请填写有效的 IP 地址，多个地址用逗号分隔")
 		}
-		ips = append(ips, ip.Unmap().String())
+		ips = append(ips, ip)
 	}
 	if len(ips) > 32 || !slices.Contains(ips, current) {
 		return "", errors.New("请保留当前登录 IP，最多可填写 32 个地址")
@@ -76,13 +75,14 @@ func adminIPs(raw, current string, public bool) (string, error) {
 
 type adminInput struct {
 	credentials
-	AccountID  string `json:"account_id"`
-	ZoneID     string `json:"zone_id"`
-	Prefix     string `json:"prefix"`
-	Domain     string `json:"domain"` // confirm the preview, never use it as the source of the zone
-	AllowedIPs string `json:"allowed_ips"`
-	Public     bool   `json:"public"`
-	Previous   string `json:"previous"`
+	AccountID   string  `json:"account_id"`
+	ZoneID      string  `json:"zone_id"`
+	Prefix      string  `json:"prefix"`
+	Domain      string  `json:"domain"` // confirm the preview, never use it as the source of the zone
+	AllowedIPs  string  `json:"allowed_ips"`
+	Public      bool    `json:"public"`
+	Previous    string  `json:"previous"`
+	PreviousIPs *string `json:"previous_ips"`
 }
 
 func (s *Server) setAdminHTTPS(w http.ResponseWriter, r *http.Request) {
@@ -96,8 +96,8 @@ func (s *Server) setAdminHTTPS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := copyState(s.store.state)
-	if in.Previous != next.AdminHTTPS.Domain {
-		writeError(w, 409, "后台域名已变更，请刷新后重试")
+	if in.Previous != next.AdminHTTPS.Domain || (in.PreviousIPs != nil && *in.PreviousIPs != next.AdminHTTPS.AllowedIPs) {
+		writeError(w, 409, "后台域名或 IP 白名单已变更，请刷新后重试")
 		return
 	}
 	if !s.reauth(w, r, in.credentials) {
@@ -168,6 +168,11 @@ func (s *Server) setAdminHTTPS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next.AdminHTTPS = adminHTTPS{LocalOnly: next.AdminHTTPS.LocalOnly, Stealth: next.AdminHTTPS.Stealth, Domain: domain, AccountID: a.ID, ZoneID: zone.ID, AllowedIPs: allowed}
+	}
+	if next.AdminHTTPS.Domain == s.store.state.AdminHTTPS.Domain {
+		for _, ip := range strings.Fields(next.AdminHTTPS.AllowedIPs) {
+			delete(next.AdminGrants, ip)
+		}
 	}
 	if err := s.commit(next); err != nil {
 		writeError(w, 500, err.Error()+"。已创建的 DNS 记录会保留")

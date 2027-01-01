@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,15 +58,16 @@ type Site struct {
 }
 
 type state struct {
-	AdminHTTPS            adminHTTPS `json:"admin_https,omitzero"`
-	CertificateGeneration int64      `json:"certificate_generation,omitempty"`
-	Version               int        `json:"version"`
-	Password              string     `json:"password"`
-	SetupHash             string     `json:"setup_hash,omitempty"`
-	Settings              Settings   `json:"settings"`
-	Accounts              []Account  `json:"accounts"`
-	Sites                 []Site     `json:"sites"`
-	Groups                []Group    `json:"groups"`
+	AdminGrants           map[string]int64 `json:"admin_grants,omitempty"`
+	AdminHTTPS            adminHTTPS       `json:"admin_https,omitzero"`
+	CertificateGeneration int64            `json:"certificate_generation,omitempty"`
+	Version               int              `json:"version"`
+	Password              string           `json:"password"`
+	SetupHash             string           `json:"setup_hash,omitempty"`
+	Settings              Settings         `json:"settings"`
+	Accounts              []Account        `json:"accounts"`
+	Sites                 []Site           `json:"sites"`
+	Groups                []Group          `json:"groups"`
 }
 
 type localStore struct {
@@ -205,6 +207,7 @@ func (s *localStore) open(a Account) (string, error) {
 }
 
 func copyState(value state) state {
+	value.AdminGrants = maps.Clone(value.AdminGrants)
 	value.Accounts = slices.Clone(value.Accounts)
 	value.Groups = slices.Clone(value.Groups)
 	value.Sites = slices.Clone(value.Sites)

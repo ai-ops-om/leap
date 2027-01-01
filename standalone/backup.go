@@ -89,6 +89,7 @@ func (s *Server) packBackup(password string, snapshot state) ([]byte, error) {
 	export.State.SetupHash = ""
 	export.State.Password = ""
 	export.State.AdminHTTPS = adminHTTPS{}
+	export.State.AdminGrants = nil
 	export.State.CertificateGeneration = 0
 	for i, a := range export.State.Accounts {
 		secret, err := s.store.open(a)
@@ -261,6 +262,7 @@ func (s *Server) restoreBackup(raw []byte, password string) error {
 	}
 	data.State.Password = s.store.state.Password
 	data.State.AdminHTTPS = s.store.state.AdminHTTPS
+	data.State.AdminGrants = s.store.state.AdminGrants
 	data.State.CertificateGeneration = time.Now().UnixNano()
 	data.State.SetupHash = ""
 	data.State.Settings = s.store.state.Settings // Keep the destination address, never the backup source.

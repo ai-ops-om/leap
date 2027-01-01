@@ -1,8 +1,9 @@
+import AllowList from "./AllowList";
 import React, { useState, useEffect } from "react";
 import { UiButton, UiCard, UiMessage, UiSwitch, UiAlert } from "../src/ui";
 import { Field, Pick, Popup, useTask } from "./Forms";
 import { AuthFields, useSecurityData } from "./Security";
-import { address, api, providerName, dateLabel } from "./api";
+import { address, api, providerName, dateLabel, notify } from "./api";
 
 const currentPath = () => location.pathname.replace(/\/$/, "");
 function Confirmation({ title, mfa, onSave, close, children }) {
@@ -110,6 +111,7 @@ function DomainForm({ model, reload }) {
     await api("admin-https", remove ? "DELETE" : "PUT", {
       ...auth,
       previous: cfg.domain,
+      previous_ips: cfg.allowed_ips,
       ...(remove
         ? {}
         : {
@@ -382,10 +384,15 @@ function Protection({ model, reload }) {
     managed_by_cli,
   } = model.admin_https;
   const { data: heartbeat } = useSecurityData("security/heartbeat", 10000);
+  const [managing, setManaging] = useState(false);
   const [stealth, setStealth] = useState(cfg.stealth);
   const [local, setLocal] = useState(cfg.local_only);
   const [ips, setIPs] = useState(
     cfg.allowed_ips?.replaceAll(" ", ", ") || client_ip,
+  );
+  useEffect(
+    () => setIPs(cfg.allowed_ips?.replaceAll(" ", ", ") || client_ip),
+    [cfg.allowed_ips, client_ip],
   );
   const [confirm, setConfirm] = useState(false);
   const changed =
@@ -399,6 +406,7 @@ function Protection({ model, reload }) {
     await api("admin-access", "PUT", {
       ...auth,
       domain: cfg.domain,
+      previous_ips: cfg.allowed_ips,
       stealth,
       local_only: local,
       allowed_ips: managed_by_cli ? ips : "",
@@ -469,9 +477,25 @@ function Protection({ model, reload }) {
         />
       </div>
       <div className="security-row access-actions">
-        <span className="ao-muted">
-          本次启动已拦截 {heartbeat?.denied ?? denied} 次
-        </span>
+        <div className="ao-actions">
+          <span className="ao-muted">
+            本次启动已拦截 {heartbeat?.denied ?? denied} 次
+          </span>
+          {cfg.allowed_ips && url && (
+            <UiButton id="manage-ips" onClick={() => setManaging(true)}>
+              管理白名单
+            </UiButton>
+          )}
+        </div>
+        {managing && (
+          <AllowList
+            close={() => {
+              setManaging(false);
+              reload().catch(notify);
+            }}
+            reload={reload}
+          />
+        )}
         {url && (
           <UiButton
             type="primary"
@@ -518,11 +542,11 @@ export default function AdminAccess(props) {
           title="当前使用 HTTP，请在可信网络操作，确保管理端口仅允许你的 IP 访问。"
         />
       )}
-      <DomainForm key={props.model.admin_https.config.domain} {...props} />
-      <Protection
+      <DomainForm
         key={JSON.stringify(props.model.admin_https.config)}
         {...props}
       />
+      <Protection key={props.model.admin_https.config.domain} {...props} />
       <EntryForm {...props} />
     </>
   );

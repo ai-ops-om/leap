@@ -63,10 +63,11 @@ func (s *Server) throughHTTPS(r *http.Request) bool {
 func (s *Server) setProtection(w http.ResponseWriter, r *http.Request, current session) {
 	var in struct {
 		credentials
-		Domain     string `json:"domain"`
-		Stealth    bool   `json:"stealth"`
-		LocalOnly  bool   `json:"local_only"`
-		AllowedIPs string `json:"allowed_ips"`
+		Domain      string  `json:"domain"`
+		Stealth     bool    `json:"stealth"`
+		LocalOnly   bool    `json:"local_only"`
+		AllowedIPs  string  `json:"allowed_ips"`
+		PreviousIPs *string `json:"previous_ips"`
 	}
 	if err := decode(w, r, &in); err != nil {
 		writeError(w, 400, err.Error())
@@ -78,6 +79,10 @@ func (s *Server) setProtection(w http.ResponseWriter, r *http.Request, current s
 		writeError(w, 409, "请先配置后台 HTTPS 域名并刷新页面")
 		return
 	}
+	if in.PreviousIPs != nil && *in.PreviousIPs != cfg.AllowedIPs {
+		writeError(w, 409, "IP 白名单已变化，请刷新页面")
+		return
+	}
 	if s.options.AdminDomain != "" {
 		if in.Stealth {
 			ips, err := adminIPs(in.AllowedIPs, s.clientIP(r), false)
@@ -86,8 +91,6 @@ func (s *Server) setProtection(w http.ResponseWriter, r *http.Request, current s
 				return
 			}
 			cfg.AllowedIPs = ips
-		} else {
-			cfg.AllowedIPs = ""
 		}
 	}
 	if in.Stealth && (cfg.AllowedIPs == "" || !slices.Contains(strings.Fields(cfg.AllowedIPs), s.clientIP(r))) {
@@ -127,7 +130,7 @@ func (s *Server) setProtection(w http.ResponseWriter, r *http.Request, current s
 		return
 	}
 	for id, v := range s.sessions {
-		if v.ID != current.ID && ((cfg.LocalOnly && v.HTTPSDomain != cfg.Domain) || (cfg.Stealth && !slices.Contains(strings.Fields(cfg.AllowedIPs), v.IP))) {
+		if v.ID != current.ID && cfg.LocalOnly && v.HTTPSDomain != cfg.Domain {
 			delete(s.sessions, id)
 		}
 	}
