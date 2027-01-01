@@ -64,6 +64,11 @@ func (s *Server) commitSite(next state, i int) error {
 		if e != nil {
 			return e
 		}
+		if i < len(old.Sites) {
+			if err := st.rememberSite(tx, old.Sites[i], next.Sites[i]); err != nil {
+				return err
+			}
+		}
 		return b.Put(binary.BigEndian.AppendUint64(nil, uint64(i)), raw)
 	})
 	if err != nil {
@@ -87,6 +92,9 @@ func (s *Server) commitSite(next state, i int) error {
 			return errors.New("网关更新失败且无法恢复站点数据")
 		}
 		return errors.New("网关更新失败，已恢复原配置")
+	}
+	if i >= len(old.Sites) || !sameProbeSite(old.Sites[i], next.Sites[i]) {
+		s.refreshChecks(old, next)
 	}
 	return nil
 }

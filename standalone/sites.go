@@ -311,6 +311,9 @@ func (s *Server) batchAPI(w http.ResponseWriter, r *http.Request) {
 		credentials
 		Action    string                  `json:"action"`
 		IDs       []string                `json:"ids"`
+		Targets   []string                `json:"targets"`
+		Mode      string                  `json:"mode"`
+		Revision  string                  `json:"revision"`
 		Confirmed map[string][]dnsBinding `json:"confirmed"`
 		GroupID   string                  `json:"group_id"`
 	}
@@ -351,6 +354,38 @@ func (s *Server) batchAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch in.Action {
+	case "targets":
+		if in.Revision != s.stateRevision(r) {
+			writeError(w, 409, "站点配置已变更，请刷新后重新选择")
+			return
+		}
+		if in.Mode != "replace" && in.Mode != "append" {
+			writeError(w, 400, "请选择替换或追加")
+			return
+		}
+		for i := range next.Sites {
+			site := &next.Sites[i]
+			if !selected[site.ID] {
+				continue
+			}
+			targets, err := normalizeURLs(in.Targets, site.Domain)
+			if err != nil || len(targets) == 0 {
+				writeError(w, 400, site.Domain+" 的跳转目标无效，请检查网址或循环跳转")
+				return
+			}
+			if in.Mode == "append" {
+				targets = append(site.destinations(), targets...)
+			}
+			site.Targets = targets
+			if err := site.normalize(); err != nil {
+				writeError(w, 400, err.Error())
+				return
+			}
+		}
+		if !s.confirmMutation(w, r, in.credentials, fmt.Sprintf("批量修改 %d 个站点的跳转目标", len(hosts))) {
+			return
+		}
+		auditObject(w, "批量修改跳转目标", len(hosts))
 	case "sync":
 		auditObject(w, "同步站点解析", len(in.IDs))
 		progress, err := s.startBatch(selected)

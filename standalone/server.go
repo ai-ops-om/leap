@@ -43,6 +43,7 @@ type loginAttempt struct {
 }
 
 type Server struct {
+	watch         monitor
 	listener      *adminListener
 	sec           securityState
 	lastAlert     uint64
@@ -128,9 +129,13 @@ func New(o Options) (*Server, string, error) {
 			}
 		}
 	}
+	if err = server.initMonitor(); err != nil {
+		s.db.Close()
+		return nil, "", fmt.Errorf("无法读取本机监控状态：%w", err)
+	}
 	server.options.proxyKey = randomID(32)
 	server.options.logKey = randomID(16)
-	server.logs = &localLogs{key: server.options.logKey, certs: &server.certs}
+	server.logs = &localLogs{tls: server.watch.tls, key: server.options.logKey, certs: &server.certs}
 	if err = server.logs.startHistory(s.db); err != nil {
 		s.db.Close()
 		return nil, "", fmt.Errorf("读取本机请求日志失败：%w", err)
@@ -150,6 +155,13 @@ func (s *Server) Close() error {
 	s.dnsJobs.cancel()
 	s.dnsJobs.wg.Wait()
 	s.jobs.close()
+	s.mu.Lock()
+	if s.watch.started {
+		s.watch.Active = false
+		s.watch.dirty = true
+		s.saveMonitor()
+	}
+	s.mu.Unlock()
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	logDestinations.Delete(s.logs.key)
@@ -165,7 +177,11 @@ func (s *Server) Close() error {
 func (s *Server) StartGateway() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.apply(s.store.state)
+	if err := s.apply(s.store.state); err != nil {
+		return err
+	}
+	s.startMonitor()
+	return nil
 }
 
 // AdminConnState is the connection callback for the separate management listener.
@@ -484,7 +500,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "gateway_session", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	case path == "/api/state" && r.Method == "GET":
-		revision := fmt.Sprintf("%s-%d-%t-%s", s.logs.key, s.store.revision, s.sec.Secret != "", s.clientIP(r))
+		revision := s.stateRevision(r)
 		if r.URL.Query().Get("revision") == revision {
 			writeJSON(w, 200, map[string]any{"unchanged": true})
 			return
@@ -607,6 +623,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.batchAPI(w, r)
 	case path == "/api/service-metrics" && r.Method == "GET":
 		writeJSON(w, 200, s.logs.monitor.snapshot())
+	case path == "/api/health" && (r.Method == "GET" || r.Method == "POST"):
+		s.healthAPI(w, r)
 	case path == "/api/usage" && r.Method == "GET":
 		s.usageAPI(w, r)
 	case path == "/api/logs" && r.Method == "GET":
@@ -631,6 +649,7 @@ func (s *Server) commit(next state) error {
 		}
 		return errors.New("网关未能应用配置，请检查 80/443 端口是否被其他程序占用；原配置已保留")
 	}
+	s.refreshChecks(old, next)
 	s.stats.retain(next.Sites)
 	return nil
 }
@@ -671,4 +690,8 @@ func (s *Server) discoverAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, v)
+}
+
+func (s *Server) stateRevision(r *http.Request) string {
+	return fmt.Sprintf("%s-%d-%t-%s", s.logs.key, s.store.revision, s.sec.Secret != "", s.clientIP(r))
 }

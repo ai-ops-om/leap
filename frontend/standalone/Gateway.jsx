@@ -29,6 +29,7 @@ import {
   statusLabel,
 } from "./api";
 import { Pick, Field, Popup, useTask } from "./Forms";
+import { BatchTargets, History, Health } from "./SiteTools";
 import SiteEditor from "./SiteEditor";
 
 const sections = [
@@ -343,6 +344,12 @@ function Sites({ model, metrics, reload, go }) {
     });
   }
   const close = () => setPopup(null);
+  const saved = async () => {
+    await reload();
+    table.current?.clearSelection();
+    close();
+    UiMessage.success("站点配置已保存");
+  };
   return (
     <section className="console-inner ao-workspace">
       <ResourceCategories
@@ -449,6 +456,14 @@ function Sites({ model, metrics, reload, go }) {
         }
         batchActions={(items) => (
           <>
+            <C.Button
+              disabled={busy}
+              onClick={() =>
+                setPopup({ type: "targets", items, revision: model.revision })
+              }
+            >
+              修改跳转目标
+            </C.Button>
             <C.Button
               disabled={busy}
               className="dk-table-batch-danger"
@@ -601,6 +616,8 @@ function Sites({ model, metrics, reload, go }) {
               onCommand={(v) =>
                 ({
                   edit: () => edit(s),
+                  health: () => setPopup({ type: "health", site: s }),
+                  history: () => setPopup({ type: "history", site: s }),
                   sync: () => sync([s]),
                   check: () => check(s),
                   delete: () => batch("delete", [s]),
@@ -608,6 +625,8 @@ function Sites({ model, metrics, reload, go }) {
               }
             >
               <UiDropdownItem command="edit">编辑</UiDropdownItem>
+              <UiDropdownItem command="health">健康检查</UiDropdownItem>
+              <UiDropdownItem command="history">配置历史</UiDropdownItem>
               <UiDropdownItem command="check">检查解析</UiDropdownItem>
               <UiDropdownItem command="sync" disabled={!s.enabled || busy}>
                 重新同步解析
@@ -619,6 +638,18 @@ function Sites({ model, metrics, reload, go }) {
           )}
         />
       </UiTable>
+      {popup?.type === "targets" && (
+        <BatchTargets
+          items={popup.items}
+          revision={popup.revision}
+          close={close}
+          done={saved}
+        />
+      )}
+      {popup?.type === "history" && (
+        <History site={popup.site} model={model} close={close} done={saved} />
+      )}
+      {popup?.type === "health" && <Health site={popup.site} close={close} />}
       {popup?.type === "site" && (
         <SiteEditor
           model={model}

@@ -172,6 +172,9 @@ func (s *localStore) save(next state) error {
 				return err
 			}
 		}
+		if err := s.recordChanges(tx, next); err != nil {
+			return err
+		}
 		return bucket.Put([]byte("state"), b)
 	}); err == nil {
 		s.revision++

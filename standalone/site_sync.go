@@ -124,6 +124,10 @@ func (s *Server) siteAPI(w http.ResponseWriter, r *http.Request, path string) {
 		writeError(w, 404, "找不到此站点")
 		return
 	}
+	if len(parts) == 2 && parts[1] == "history" && (r.Method == "GET" || r.Method == "POST") {
+		s.historyAPI(w, r, site)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "sync" && r.Method == "POST" {
 		if !s.confirmOnly(w, r, "同步域名解析 "+site.Domain) {
 			return

@@ -65,6 +65,8 @@ func auditAction(r *http.Request) string {
 		return "修改登录密码"
 	case "/api/admin-access":
 		return "修改后台访问保护"
+	case "/api/health":
+		return "检查站点健康状态"
 	case "/api/admin-entry":
 		if r.Method == http.MethodDelete {
 			return "停用安全入口"
@@ -109,6 +111,9 @@ func auditAction(r *http.Request) string {
 	if strings.HasPrefix(path, "/api/sites/") {
 		if r.Method == "DELETE" {
 			return "删除站点"
+		}
+		if strings.HasSuffix(path, "/history") {
+			return "回滚站点配置"
 		}
 		if strings.HasSuffix(path, "/sync") {
 			return "同步站点解析"

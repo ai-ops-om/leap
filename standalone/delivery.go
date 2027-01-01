@@ -18,17 +18,18 @@ var tgID = regexp.MustCompile(`^[1-9][0-9]{0,15}$`)
 var botKey = regexp.MustCompile(`^[0-9]{5,16}:[A-Za-z0-9_-]{20,128}$`)
 
 type deliveryOptions struct {
-	Alerts   bool   `json:"alerts"`
-	AlertID  string `json:"alert_id"`
-	Telegram bool   `json:"telegram"`
-	BackupID string `json:"backup_id"`
-	Email    bool   `json:"email"`
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Username string `json:"username"`
-	From     string `json:"from"`
-	To       string `json:"to"`
-	At       string `json:"at"`
+	Monitor  monitorOptions `json:"monitor"`
+	Alerts   bool           `json:"alerts"`
+	AlertID  string         `json:"alert_id"`
+	Telegram bool           `json:"telegram"`
+	BackupID string         `json:"backup_id"`
+	Email    bool           `json:"email"`
+	Host     string         `json:"host"`
+	Port     int            `json:"port"`
+	Username string         `json:"username"`
+	From     string         `json:"from"`
+	To       string         `json:"to"`
+	At       string         `json:"at"`
 }
 
 type deliveryResult struct {
@@ -94,11 +95,11 @@ func (c deliveryConfig) edited(in deliveryInput, now time.Time) (deliveryConfig,
 	if in.BotToken != "" {
 		c.BotToken = strings.TrimSpace(in.BotToken)
 	}
-	if o.Alerts || o.Telegram {
+	if o.Alerts || o.Telegram || o.Monitor.Notify {
 		if !botKey.MatchString(c.BotToken) {
 			return c, errors.New("请输入正确的 Telegram Bot Token")
 		}
-		if o.Alerts && !tgID.MatchString(o.AlertID) || o.Telegram && !tgID.MatchString(o.BackupID) {
+		if (o.Alerts || o.Monitor.Notify) && !tgID.MatchString(o.AlertID) || o.Telegram && !tgID.MatchString(o.BackupID) {
 			return c, errors.New("请输入 Telegram 私聊的正整数 Chat ID，不支持群组或用户名")
 		}
 	} else {
@@ -141,7 +142,11 @@ func (c deliveryConfig) edited(in deliveryInput, now time.Time) (deliveryConfig,
 			c.LastDay = local.Format("2006-01-02")
 		}
 	}
-	if c.Options != o || in.BotToken != "" || in.SMTPPassword != "" || in.BackupPassword != "" {
+	prior, current := c.Options, o
+	prior.Monitor, current.Monitor = monitorOptions{}, monitorOptions{}
+	prior.Alerts, current.Alerts = false, false
+	prior.AlertID, current.AlertID = "", ""
+	if prior != current || (in.BotToken != "" && o.Telegram) || in.SMTPPassword != "" || in.BackupPassword != "" {
 		c.Pending = nil
 		c.Results = nil
 	}
@@ -227,7 +232,18 @@ func (s *Server) recordDelivery(channel, label string, err error, scheduled bool
 	if s.saveSecurity(next) != nil {
 		s.logs.service.add(logEntry{Level: "error", Message: "发送记录保存失败"})
 	}
-	s.audit(auditEntry{Actor: "系统", Action: label, Object: map[string]string{"alerts": "Telegram 提醒", "telegram": "Telegram 备份", "email": "邮件"}[channel], Result: msg})
+	if scheduled {
+		_, pending := next.Delivery.Pending[channel]
+		if !pending {
+			msg := ""
+			if !ok {
+				msg = "自动备份重试耗尽，请核对接收渠道"
+			}
+			s.condition("backup", channel, msg)
+			s.saveMonitor()
+		}
+	}
+	s.audit(auditEntry{Actor: "系统", Action: label, Object: map[string]string{"monitor": "Telegram 监控", "alerts": "Telegram 提醒", "telegram": "Telegram 备份", "email": "邮件"}[channel], Result: msg})
 }
 
 func (s *Server) schedule(now time.Time) {
@@ -313,7 +329,7 @@ func (s *Server) runDelivery(test, label string, due map[string]bool) {
 					deliveryErr = j.email(j.ctx, d, msg, data)
 				} else {
 					id := d.Options.BackupID
-					if channel == "alerts" {
+					if channel == "alerts" || channel == "monitor" {
 						id = d.Options.AlertID
 					}
 					deliveryErr = j.telegram(j.ctx, d.BotToken, id, msg, data)
@@ -340,7 +356,8 @@ func (s *Server) deliveryAPI(w http.ResponseWriter, r *http.Request, action stri
 		if !s.reauth(w, r, in.credentials) {
 			return
 		}
-		d, err := s.sec.Delivery.edited(in, time.Now())
+		old := s.sec.Delivery
+		d, err := old.edited(in, time.Now())
 		if err != nil {
 			writeError(w, 400, err.Error())
 			return
@@ -351,12 +368,13 @@ func (s *Server) deliveryAPI(w http.ResponseWriter, r *http.Request, action stri
 			writeError(w, 500, err.Error())
 			return
 		}
+		s.resetMonitor(old)
 		writeJSON(w, 200, s.deliveryInfo())
 		return
 	}
 	d := s.sec.Delivery
 	if action == "test" {
-		if !map[string]bool{"telegram": d.Options.Telegram, "alerts": d.Options.Alerts, "email": d.Options.Email}[in.Channel] {
+		if !map[string]bool{"monitor": d.Options.Monitor.Notify, "telegram": d.Options.Telegram, "alerts": d.Options.Alerts, "email": d.Options.Email}[in.Channel] {
 			writeError(w, 400, "请先保存对应渠道")
 			return
 		}

@@ -21,7 +21,7 @@ export function Settings(props) {
             : props.view === "security"
               ? "管理二步验证、登录会话和安全提醒。"
               : props.view === "delivery"
-                ? "设置 Telegram 登录提醒和自动备份，可同时使用邮件附件。"
+                ? "管理站点监控、Telegram 通知和加密备份。"
                 : backup
                   ? "备份或恢复站点、分组、DNS 账号和证书。登录密码和服务器 IP 保持不变。"
                   : "管理本机的公网地址与管理员登录密码。"

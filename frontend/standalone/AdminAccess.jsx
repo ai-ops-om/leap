@@ -226,14 +226,14 @@ function DomainForm({ model, reload }) {
               。仅添加缺少的记录，遇到冲突时停止。
             </p>
           </div>
-          <div className="delivery-switch">
+          <div className="setting-line">
+            <strong>限制后台域名的访问 IP</strong>
             <UiSwitch
               aria-label="限制后台访问 IP"
               disabled={cfg.stealth}
               modelValue={!allowAll}
               onUpdateModelValue={(v) => setAll(!v)}
             />
-            <strong>限制后台域名的访问 IP</strong>
           </div>
           {allowAll ? (
             <UiAlert
@@ -409,51 +409,40 @@ function Protection({ model, reload }) {
   };
   return (
     <UiCard header="后台访问保护">
-      <div className="security-row access-row">
-        <div className="delivery-switches">
-          <div className="delivery-switch">
-            <UiSwitch
-              aria-label="后台隐身模式"
-              modelValue={stealth}
-              disabled={!canHide}
-              onUpdateModelValue={setStealth}
-            />
-            <strong>后台隐身模式</strong>
-          </div>
-          <div className="delivery-switch">
-            <UiSwitch
-              aria-label="关闭公网管理端口"
-              modelValue={local || fixed_local}
-              disabled={fixed_local || !url || !https_login}
-              onUpdateModelValue={setLocal}
-            />
-            <strong>关闭公网管理端口（{port}）</strong>
+      <div className="setting-line">
+        <div>
+          <strong>后台隐身模式</strong>
+          <div className="setting-hint">
+            {!url
+              ? "请先配置后台 HTTPS。"
+              : canHide
+                ? "断开非白名单 IP 对后台的请求。"
+                : "请先开启并保存后台域名的 IP 限制。"}
           </div>
         </div>
-        <span className="ao-muted">
-          本次启动已拦截 {heartbeat?.denied ?? denied} 次
-        </span>
+        <UiSwitch
+          aria-label="后台隐身模式"
+          modelValue={stealth}
+          disabled={!canHide}
+          onUpdateModelValue={setStealth}
+        />
       </div>
-      {!url ? (
-        <p className="ao-muted">请先在上方配置后台 HTTPS，并通过新地址登录。</p>
-      ) : (
-        <>
-          {managed_by_cli && stealth && (
-            <Field
-              label="允许访问的 IP"
-              value={ips}
-              change={setIPs}
-              help={"请保留当前登录 IP " + client_ip + "，多个 IP 用逗号分隔。"}
-            />
-          )}
-          <p className="ao-muted">
-            {canHide
-              ? "隐身模式会断开非白名单 IP 对后台域名和管理端口的请求，公开站点照常访问。"
-              : "请先在上方开启并保存 IP 限制，再启用隐身模式。"}
-          </p>
-          <p className="ao-muted">
+      {managed_by_cli && stealth && (
+        <Field
+          label="允许访问的 IP"
+          value={ips}
+          change={setIPs}
+          help={"请保留当前登录 IP " + client_ip + "，多个 IP 用逗号分隔。"}
+        />
+      )}
+      <div className="setting-line">
+        <div>
+          <strong>关闭公网管理端口（{port}）</strong>
+          <div className="setting-hint">
             {fixed_local ? (
               "启动参数已限制管理端口仅在本机监听。"
+            ) : !url ? (
+              "请先启用 HTTPS 并通过新地址登录。"
             ) : !https_login ? (
               <>
                 请通过{" "}
@@ -465,24 +454,35 @@ function Protection({ model, reload }) {
                 >
                   HTTPS 后台
                 </a>{" "}
-                登录后，再关闭公网管理端口。
+                登录后再关闭公网管理端口。
               </>
             ) : (
-              "关闭后仅本机可连接管理端口，后台域名继续可用。更换或停用域名前，请先恢复管理端口。"
+              "仅本机可连接此端口。更换或停用域名前，请先恢复管理端口。"
             )}
-          </p>
-          <div className="ao-actions access-actions">
-            <UiButton
-              type="primary"
-              id="save-protection"
-              disabled={!changed}
-              onClick={() => setConfirm(true)}
-            >
-              保存访问保护
-            </UiButton>
           </div>
-        </>
-      )}
+        </div>
+        <UiSwitch
+          aria-label="关闭公网管理端口"
+          modelValue={local || fixed_local}
+          disabled={fixed_local || !url || !https_login}
+          onUpdateModelValue={setLocal}
+        />
+      </div>
+      <div className="security-row access-actions">
+        <span className="ao-muted">
+          本次启动已拦截 {heartbeat?.denied ?? denied} 次
+        </span>
+        {url && (
+          <UiButton
+            type="primary"
+            id="save-protection"
+            disabled={!changed}
+            onClick={() => setConfirm(true)}
+          >
+            保存访问保护
+          </UiButton>
+        )}
+      </div>
       {confirm && (
         <Confirmation
           title="确认后台访问保护"

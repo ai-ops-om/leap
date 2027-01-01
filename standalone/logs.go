@@ -69,6 +69,7 @@ func (r *logRing) after(id uint64) []logEntry {
 }
 
 type localLogs struct {
+	tls               chan tlsEvent
 	denied            atomic.Uint64
 	monitor           *serviceMonitor
 	certs             *certificateCache
@@ -216,6 +217,19 @@ func (l *localLogs) Write(p []byte) (int, error) {
 	} else {
 		if l.certs != nil && (event.Logger == "tls.obtain" || event.Logger == "tls.renew") {
 			l.certs.revision.Add(1)
+			if event.Identifier != "" && (event.Level == "error" || event.Msg == "certificate obtained successfully" || event.Msg == "certificate renewed successfully") {
+				msg := ""
+				if event.Level == "error" {
+					msg = "签发失败"
+					if event.Logger == "tls.renew" {
+						msg = "续签失败"
+					}
+				}
+				select {
+				case l.tls <- tlsEvent{event.Identifier, msg}:
+				default:
+				}
+			}
 		}
 		host := event.Identifier
 		if host == "" {
