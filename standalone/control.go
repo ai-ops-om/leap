@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -17,6 +18,7 @@ import (
 // This protocol is never registered on the management HTTP server. One
 // request per local connection, authenticated using kernel peer credentials.
 type LocalCommand struct {
+	FromSSH bool `json:",omitempty"`
 	Action  string
 	IP      string
 	TTL     time.Duration
@@ -212,6 +214,13 @@ func (s *Server) executeLocal(ctx context.Context, uid uint32, in LocalCommand) 
 		result.Message = s.listIPs(time.Now())
 	case "allow-ip", "remove-ip":
 		event.Object, _ = canonicalAdminIP(in.IP)
+		if in.FromSSH {
+			event.Object += " · SSH 自动识别"
+			addr, e := netip.ParseAddr(in.IP)
+			if in.Action != "allow-ip" || e != nil || !routable(addr, v.Settings) {
+				return LocalResult{Error: "SSH 来源不是可用公网 IP 或与服务器 IP 相同，未修改白名单"}
+			}
+		}
 		if in.TTL > 0 {
 			event.Object += " · 临时 " + in.TTL.String()
 		}

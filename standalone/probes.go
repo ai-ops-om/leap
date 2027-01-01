@@ -34,7 +34,14 @@ var errNotPublic = errors.New("非公网 Web 地址")
 
 func routable(ip netip.Addr, settings Settings) bool {
 	ip = ip.Unmap()
-	if !publicMailIP(ip) || ip.String() == settings.IPv4 || ip.String() == settings.IPv6 {
+	return PublicIP(ip) && ip.String() != settings.IPv4 && ip.String() != settings.IPv6
+}
+
+// PublicIP excludes local, shared, documentation and reserved ranges for
+// automatic SSH grants and outbound monitoring. Manual grants may be private.
+func PublicIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if ip.Zone() != "" || !publicMailIP(ip) {
 		return false
 	}
 	if ip.Is6() && ip.As16()[0]&0xe0 != 0x20 {

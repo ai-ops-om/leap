@@ -22,8 +22,10 @@ const managementHelp = `用法：sudo leap <命令> [--data-dir 数据目录]
   status                      服务状态
   url                         查看后台地址及安全入口
   list-ips                    查看白名单
-  allow-ip <IP>               永久添加 IPv4 或 IPv6
-  allow-ip <IP> --ttl 30m     临时放行，可指定 30m、2h 等
+  allow-ip                    自动放行本次 SSH 登录的公网 IP
+  allow-ip --ttl 30m          自动放行本次 SSH 来源 30 分钟
+  allow-ip <IP>               手动永久添加 IPv4 或 IPv6
+  allow-ip <IP> --ttl 30m     手动临时放行，可指定 30m、2h 等
   remove-ip <IP>              移除永久或临时地址
   reset-password              重置管理员密码
   reset-mfa                   关闭二步验证并作废恢复码
@@ -156,19 +158,19 @@ func ipArgs(args []string) (string, time.Duration, error) {
 				return "", 0, errors.New("时长应为 1 秒至 30 天，例如 30m 或 2h")
 			}
 			ttl = d
-		} else if ip == "" && !strings.HasPrefix(v, "-") {
+		} else if ip == "" && strings.TrimSpace(v) != "" && !strings.HasPrefix(v, "-") {
 			ip = v
 		} else {
-			return "", 0, errors.New("用法：leap allow-ip <IP> [--ttl 30m]")
+			return "", 0, errors.New("用法：leap allow-ip [IP] [--ttl 30m]")
 		}
-	}
-	if ip == "" {
-		return "", 0, errors.New("请填写访问后台的新公网 IP")
 	}
 	return ip, ttl, nil
 }
 
 func (t *terminal) run(action string, args []string) error {
+	return t.runWithSSH(action, args, "")
+}
+func (t *terminal) runWithSSH(action string, args []string, detected string) error {
 	req := standalone.LocalCommand{Action: action}
 	if len(args) > 0 && action != "backup" && action != "allow-ip" && action != "remove-ip" {
 		return errors.New("此命令不接受其他参数，使用 leap help 查看用法")
@@ -178,8 +180,22 @@ func (t *terminal) run(action string, args []string) error {
 	switch action {
 	case "allow-ip", "remove-ip":
 		req.IP, req.TTL, err = ipArgs(args)
-		if err == nil && action == "remove-ip" && req.TTL != 0 {
+		if err != nil {
+			return err
+		}
+		if action == "remove-ip" && (req.TTL != 0 || req.IP == "") {
 			return errors.New("用法：leap remove-ip <IP>")
+		}
+		if req.IP == "" {
+			if detected == "" {
+				detected, err = currentSSHIP()
+				if err != nil {
+					return err
+				}
+			}
+			req.IP = detected
+			req.FromSSH = true
+			fmt.Fprintln(t.out, "已识别当前 SSH 来源 IP", req.IP)
 		}
 	case "url", "list-ips", "status", "db-check":
 	case "db-snapshot":
@@ -282,13 +298,26 @@ func (t *terminal) menu() error {
 		}
 		cmd := actions[i-1].command
 		var args []string
+		var detected string
 		switch cmd {
 		case "allow-ip", "remove-ip", "temporary":
-			ip, e := t.read("访问后台的公网 IP：")
+			prompt := "访问后台的公网 IP："
+			if cmd != "remove-ip" {
+				if addr, e := currentSSHIP(); e == nil {
+					detected = addr
+					prompt = "回车使用 SSH 来源 " + addr + "，或输入其他 IP："
+				}
+			}
+			ip, e := t.read(prompt)
 			if e != nil {
 				return e
 			}
-			args = []string{ip}
+			if ip != "" {
+				args = []string{ip}
+			} else if detected == "" {
+				fmt.Fprintln(t.out, "请填写 IP 地址")
+				continue
+			}
 			if cmd == "temporary" {
 				duration, e := t.read("放行时长（默认 30m）：")
 				if e != nil {
@@ -317,7 +346,7 @@ func (t *terminal) menu() error {
 				continue
 			}
 		}
-		if err := t.run(cmd, args); err != nil {
+		if err := t.runWithSSH(cmd, args, detected); err != nil {
 			fmt.Fprintln(t.out, err)
 		}
 	}

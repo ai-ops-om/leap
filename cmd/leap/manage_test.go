@@ -17,7 +17,7 @@ func TestAllowIPArgs(t *testing.T) {
 			t.Fatal("invalid ttl parse")
 		}
 	}
-	for _, args := range [][]string{{}, {"::1", "--ttl", "0s"}, {"::1", "--ttl=-1h"}, {"::1", "--ttl=800h"}, {"::1", "--ttl"}, {"1", "2"}, {"--bad"}} {
+	for _, args := range [][]string{{""}, {"::1", "--ttl", "0s"}, {"::1", "--ttl=-1h"}, {"::1", "--ttl=800h"}, {"::1", "--ttl"}, {"1", "2"}, {"--bad"}} {
 		if _, _, err := ipArgs(args); err == nil {
 			t.Fatal(args)
 		}

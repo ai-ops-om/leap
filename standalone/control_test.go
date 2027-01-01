@@ -195,3 +195,35 @@ func TestControlPreservesOtherFiles(t *testing.T) {
 		t.Fatal("lost original")
 	}
 }
+
+func TestControlSSHAddress(t *testing.T) {
+	s, code := newTestServer(t)
+	s.options.HTTPOnly = false
+	setup(t, s, code)
+	next := s.store.state
+	next.Settings.IPv4 = "1.1.1.1"
+	next.AdminHTTPS = adminHTTPS{Domain: "panel.example.org", AllowedIPs: "192.0.2.1", LocalOnly: true, Stealth: true}
+	if err := s.commit(next); err != nil {
+		t.Fatal(err)
+	}
+	grant := func(ip string) LocalResult {
+		return s.executeLocal(context.Background(), 0, LocalCommand{Action: "allow-ip", FromSSH: true, IP: ip})
+	}
+	for _, ip := range []string{"1.1.1.1", "::ffff:1.1.1.1", "127.0.0.1", "10.0.0.1", "not-an-ip"} {
+		if grant(ip).Error == "" {
+			t.Fatal("unsafe automatic grant", ip)
+		}
+	}
+	if s.store.state.AdminHTTPS != next.AdminHTTPS {
+		t.Fatal("rejected request changed access")
+	}
+	if grant("8.8.8.8").Error != "" || !s.logs.rules.Load().allows("8.8.8.8", time.Now()) {
+		t.Fatal("valid client not authorized")
+	}
+	if !s.store.state.AdminHTTPS.LocalOnly || !s.store.state.AdminHTTPS.Stealth {
+		t.Fatal("protection changed")
+	}
+	if !strings.Contains(s.readAudit(1)[0].Object, "SSH 自动识别") {
+		t.Fatal("no SSH audit entry")
+	}
+}

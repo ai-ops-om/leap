@@ -97,8 +97,8 @@ export default function AllowList({ close, reload }) {
             row(address, expiry),
           )}
           <p className="ao-muted">
-            无法从页面移除当前登录 IP 或最后一个永久 IP。换网后可在服务器执行{" "}
-            <code>sudo leap allow-ip 新公网IP</code>。
+            无法从页面移除当前登录 IP 或最后一个永久 IP。换网后可在直连 SSH
+            终端执行 <code>sudo leap allow-ip</code> 自动放行当前公网 IP。
           </p>
         </>
       )}
